@@ -177,6 +177,25 @@ class LiveTraceRecorder:
         except Exception as exc:                                       # noqa: BLE001
             log.debug("POC recorder add failed: %s", exc)
 
+    def attach_rr_motion(self, engine, rr_rppg=None) -> None:
+        """Save the live session's own motion-respiration state (core/rr_motion.LiveMotionRR) next to the trace, so the
+        report's respiration stage shows exactly what the app computed live — not a re-computation. Never raises."""
+        if self._closed or engine is None:
+            return
+        try:
+            import numpy as np
+            ex = engine.export()
+            if ex:
+                ex["t"] = ex["t"] - (self._t0 or 0.0)                 # same clock origin as the trace
+                ex["log"] = ex["log"].copy()
+                if len(ex["log"]):
+                    ex["log"][:, 0] -= (self._t0 or 0.0)
+                ex["t_anchor"] = ex["t_anchor"] - (self._t0 or 0.0)
+                ex["rr_rppg"] = float("nan") if rr_rppg is None else float(rr_rppg)
+                np.savez_compressed(self.run_dir / "rr_motion.npz", **ex)
+        except Exception as exc:                                       # noqa: BLE001
+            log.warning("POC rr_motion attach failed: %s", exc)
+
     def finish(self) -> Optional[Path]:
         """Stop recording and queue the report. Safe to call twice."""
         if self._closed:

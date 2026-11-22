@@ -45,6 +45,13 @@ def get_vitals_dict(video_path: str) -> dict:
                 # the instantaneous metrics['rr'] is not what should reach the
                 # clinical engine.
                 rr_history = list(getattr(web.rppg_engine, 'rr_history', []) or [])
+                # Motion respiration (core/rr_motion.py, VITAL_RR_MOTION=1) replaces the rPPG RIV readings when it
+                # has its own confident session evidence — the same readings the live gauge shows.
+                rr_source = 'rppg_riv'
+                mot = getattr(web.session, 'rr_motion', None)
+                if mot is not None and len(getattr(mot, 'history', []) or []) >= 3:
+                    rr_history = list(mot.history)
+                    rr_source = 'motion'
 
             if not history and metrics.get('status') == 'WAITING':
                 if last_report:
@@ -130,6 +137,7 @@ def get_vitals_dict(video_path: str) -> dict:
                 'rr': round(final_rr, 1) if final_rr else 0,
                 'rr_instantaneous': metrics.get('rr', 0),
                 'rr_readings': len(rr_history),
+                'rr_source': rr_source,
                 'rr_confidence': metrics.get('rr_confidence', 0),
                 'hrv': metrics.get('hrv', 0),
                 'stress_index': metrics.get('stress_index', 0),

@@ -150,13 +150,13 @@ Full build story, measurements and the NOT-verified list: `data/evolution/20-voi
   (`web/routes.py::_run_dsp`) onto a uniform 30 Hz grid; files are unchanged. Verified offline at 6-120 fps (`scripts/test_live_resampler.py`),
   NOT yet on a long live run. Do not feed live frames straight into `AdvancedRPPG`, and don't let several browser tabs pull `/video_feed`
   while testing — they share one `Camera` and corrupt each other.
-- **Live RR is still wrong (counted ~22, app showed 7 at 1% confidence).** RIIV locks on exposure drift near the band floor and early
+- **(Superseded by Era 29 motion respiration — see below.) Live RR was wrong (counted ~22, app showed 7 at 1% confidence).** RIIV locks on exposure drift near the band floor and early
   coincident readings stay in `rr_history` forever. Unfixed on purpose (one counted session cannot validate a tuning). Claim respiration
   on recorded data only (BIDMC / CapnoBase / VitalDB), never on a live webcam.
 - `core/hr_ensemble.py` (Era 22) is wired into the app; `VITAL_HR_ENSEMBLE=0` disables it. `scripts/test_hr_ensemble.py` checks parity.
 - **Proof-of-concept folders (Era 24):** every finished upload / live session builds `poc/patients/<name>/<time>_<upload|live>/` (frames, R/G/B channel
   frames + contribution graph, CHROM/POS pulse, Welch spectrum, ensemble) in a separate low-priority process (`core/poc_jobs.py` -> `core/poc_report.py`,
-  max 2 parallel, failures contained; `VITAL_POC=0` disables; `poc/patients/` is git-ignored — it holds face images). Heart rate only. The live recorder
+  max 2 parallel, failures contained; `VITAL_POC=0` disables; `poc/patients/` is git-ignored — it holds face images). Stage 5 (Era 29) adds respiration: live runs save the app's own `LiveMotionRR` state (`rr_motion.npz`, via `LiveTraceRecorder.attach_rr_motion` in `web/routes.py::_poc_finish_live`), uploads run the same engine; check with `scripts/test_poc_respiration.py`. The live recorder
   (`LiveTraceRecorder`, camera hooks `record_roi_parts` / `capture_clean_frame`) was tested with a file standing in for a camera, NOT yet on the real webcam.
   Plain conclusions (`core/poc_conclusions.py`) are built from the measured numbers only, never an LLM — deliberately, see Era 8's 6.2% figure above.
 - **AI-polished wording for those conclusions (Era 26), guarded by real NeMo Guardrails — read `data/evolution/26-poc-llm-polish.md` first.**
@@ -167,6 +167,24 @@ Full build story, measurements and the NOT-verified list: `data/evolution/20-voi
   the triage crew's own pool). A SECOND, independent model call (`self_check_facts`, called directly, not through Colang) must confirm every number in the
   polished paragraph still matches the facts before it is shown; on any failure/timeout/disabled, the plain deterministic conclusion stands unchanged —
   this can never make a report worse, only sometimes skip the nicer wording. `VITAL_POC_LLM=0` disables; needs `tools/poc_llm/venv` to exist.
+- **The triage crew's own empty-response bug (Era 27) is now fixed** — read `data/evolution/27-llm-pool-thinking-fix.md`. `agents/llm_pool.py::CANDIDATES`
+  is now `(model, tier, extra_body)`; `extra_body_for(model)` returns `chat_template_kwargs:{"thinking":false}` for `nemotron-3.5-lightning-30b-a3b`, applied
+  in `agents/crew.py::_worker()` (via `additional_params={"extra_body":...}`) and in ARIA chat (`web/routes.py`, `ChatNVIDIA(..., chat_template_kwargs=...)`
+  — a DIFFERENT client with a different passthrough convention). If you add another reasoning model to `CANDIDATES`, give it its own extra-body entry or it
+  will return empty exactly like this one did.
+
+## Respiration is now MOTION-based (Era 29) — read `data/evolution/29-motion-respiration.md` first
+
+- **Live and upload RR come from `core/rr_motion.py`** (sub-pixel shoulder/chest/head tracking, wall-referenced,
+  left/right agreement in the confidence), wired in `web/routes.py::generate_frames` and `agents/tools.py`
+  (`rr_source: 'motion'`). The rPPG RIV estimator in `core/rppg.py` is untouched and is the automatic fallback;
+  `VITAL_RR_MOTION=0` restores it. BIDMC/CapnoBase/VitalDB numbers above are for the RIV estimator on CONTACT PPG and
+  say nothing about the motion engine.
+- **Era 28's "no camera signal carries breathing" is withdrawn**: its reference (RIV on UBFC's contact pulse) disagrees
+  with an independent RSA estimate from the same sensor (r +0.07). UBFC and MCD-rPPG have NO usable breathing truth.
+- **Adult validation is n=1**: the user's webcam, paced 10 then 20 br/min — MAE 0.20, follows the switch; the shipped
+  RIV gave zero readings at 20. Do not quote it as population accuracy. More adult truth = more `tools/rr_recorder.py`
+  sessions; score with `scripts/rr_lab_eval.py --live`. End-to-end check: `scripts/test_rr_motion_live.py` (must PASS).
 
 ## A note on trusting changes in this repo
 

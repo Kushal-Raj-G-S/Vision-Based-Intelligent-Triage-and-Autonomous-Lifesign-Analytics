@@ -171,6 +171,45 @@ def _start_hr_ensemble(fps: float) -> None:
         web.hr_models, fps=int(round(fps)), window_size=max(300, int(fps * 10)), threaded=True, drop_when_full=True)
 
 
+def _start_rr_motion() -> None:
+    """(Re)start motion respiration for a new session/scan. Caller holds processing_lock. Off unless VITAL_RR_MOTION=1;
+    then the camera keeps a clean copy of each frame (no overlays) for it to track."""
+    web.session.rr_motion = None
+    if os.environ.get('VITAL_RR_MOTION', '1') != '1' or web.camera is None:
+        return
+    try:
+        from core.rr_motion import LiveMotionRR
+        web.session.rr_motion = LiveMotionRR(age_years=web.session.patient_age)
+        web.camera.capture_clean_frame = True
+    except Exception:
+        web.session.rr_motion = None
+
+
+def _rr_motion_feed() -> None:
+    """Feed the current clean frame. Live camera: real wall-clock time; file: frame index / file fps. Never raises."""
+    mot = web.session.rr_motion
+    if mot is None:
+        return
+    try:
+        if web.session.is_live_camera:
+            t = time.perf_counter()
+        else:
+            t = web.session.frame_count / max(1.0, web.camera.get_source_fps(default=30.0))
+        mot.feed(getattr(web.camera, 'last_clean_frame', None), t, getattr(web.camera, 'last_face_box', None))
+    except Exception:
+        pass
+
+
+def _rr_motion_values():
+    """(instant_rr, instant_conf, display_rr, session_rr) from motion respiration, or None when off/not ready.
+    display_rr follows the last few seconds (live gauge); session_rr is the whole-session median (triage, video end)."""
+    mot = web.session.rr_motion
+    if mot is None or mot.latest[0] <= 0 and not mot.history:
+        return None
+    rr, conf = mot.latest
+    return (rr if conf >= 30 else 0.0), conf, mot.recent(), mot.summary()
+
+
 LIVE_DSP_FS = 30.0     # rate the DSP runs at for a live camera (what every validated number was measured at)
 
 
@@ -190,6 +229,11 @@ def _poc_finish_live() -> None:
     rec = web.session.poc_recorder
     web.session.poc_recorder = None
     if rec is not None:
+        try:
+            hist = list(getattr(web.rppg_engine, 'rr_history', []) or []) if web.rppg_engine is not None else []
+            rec.attach_rr_motion(web.session.rr_motion, _median_iqr_filtered(hist) if hist else None)
+        except Exception:
+            pass
         try:
             rec.finish()
         except Exception:
@@ -295,7 +339,14 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                     if ens_bpm is not None:
                         final['final_bpm_classical'] = final.get('final_bpm')
                         final['final_bpm'] = round(ens_bpm, 1)
+                mot_vals = _rr_motion_values()
+                if mot_vals is not None and mot_vals[3] is not None:
+                    final['final_rr_rppg'] = final.get('final_rr')
+                    final['final_rr'] = round(mot_vals[3], 1)
                 web.session.metrics.update(final)
+                if mot_vals is not None and mot_vals[3] is not None:
+                    web.session.metrics['rr'] = round(mot_vals[3], 1)
+                    web.session.metrics['rr_classification'] = _classify_respiratory_rate(mot_vals[3])
                 web.session.metrics['status']       = 'VIDEO_ENDED'
                 web.session.metrics['classification'] = _classify(final.get('final_bpm'))
                 web.session.metrics['calibration_done'] = calibration_done
@@ -350,6 +401,7 @@ def generate_frames(clean: bool = False, pulse: bool = False):
 
             results = _run_dsp(roi_data, motion_delta, elapsed)
             _poc_record(roi_data, motion_delta)
+            _rr_motion_feed()
 
             if results.get('_stale'):
                 pass                      # no new uniform-grid sample this frame: keep the previous reading, add nothing
@@ -455,6 +507,10 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                     _median_iqr_filtered(rr_hist_live) if len(rr_hist_live) >= 1 else None
                 )
                 rr_display = rr_session_disp if rr_session_disp is not None else rr_val
+                mot_vals = _rr_motion_values()
+                if mot_vals is not None:       # motion respiration replaces the rPPG RIV estimate when it is on
+                    rr_val, rr_conf, mot_recent, _ = mot_vals
+                    rr_display = mot_recent if mot_recent is not None else rr_val
 
                 web.session.metrics = {
                     'bpm':                  round(bpm_display, 1) if isinstance(bpm_display, (int, float)) else 0,
@@ -496,9 +552,12 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                 web.session.metrics['motion_delta']     = int(motion_delta)
                 web.session.metrics['face_detected']    = roi_data is not None
                 web.session.metrics['calibration_progress'] = results.get('calibration_progress', 0)
-                web.session.metrics['rr']               = results.get('rr', 0)
-                web.session.metrics['rr_confidence']    = results.get('rr_confidence', 0)
-                web.session.metrics['rr_classification'] = _classify_respiratory_rate(results.get('rr', 0))
+                mot_vals = _rr_motion_values()
+                rr_cal, rr_cal_conf = ((mot_vals[2] or mot_vals[0], mot_vals[1]) if mot_vals is not None
+                                       else (results.get('rr', 0), results.get('rr_confidence', 0)))
+                web.session.metrics['rr']               = rr_cal
+                web.session.metrics['rr_confidence']    = rr_cal_conf
+                web.session.metrics['rr_classification'] = _classify_respiratory_rate(rr_cal)
 
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         # A live camera read already blocks until the next frame, so the extra 20 ms only lowers the real frame rate.
@@ -629,6 +688,7 @@ def _reset(source, live):
         _start_hr_ensemble(source_fps)
         _start_live_resampler(live)
         _poc_begin(source, live)
+        _start_rr_motion()
         web.session.frame_count    = 0
         web.session.start_time     = time.time()
         web.session.is_live_camera = live
@@ -846,6 +906,7 @@ def scan_begin():
         web.rppg_engine = AdvancedRPPG(fps=int(round(fps)), window_size=max(300, int(fps * 10)))
         _start_hr_ensemble(fps)
         _start_live_resampler(live_cam)
+        _start_rr_motion()
         web.session.frame_count = 0
         web.session.start_time = time.time()
         web.session.bpm_history = []
@@ -981,12 +1042,16 @@ def chat_api():
             # timeout=30 keeps one stalled model from freezing the chat for a minute.
             from agents import llm_pool
             llm_pool.wait_ready(30)           # right after startup, use the real ranking
-            live = llm_pool.ranked()[:4] or [m for m, _ in llm_pool.CANDIDATES[:4]]
+            live = llm_pool.ranked()[:4] or [m for m, _, _ in llm_pool.CANDIDATES[:4]]
             response_text, last_err = None, None
             for m in live:
                 try:
+                    # Disables hidden reasoning on models that need it (e.g. nemotron-3.5-lightning), which
+                    # otherwise burns its whole token budget on chain-of-thought and returns an empty reply —
+                    # see agents/llm_pool.py::CANDIDATES for the full story.
+                    extra_kwargs = llm_pool.extra_body_for(m) or {}
                     reply = ChatNVIDIA(model=m, nvidia_api_key=nvidia_key,
-                                       max_completion_tokens=2000, timeout=30).invoke(messages)
+                                       max_completion_tokens=2000, timeout=30, **extra_kwargs).invoke(messages)
                     response_text = reply.content
                     break
                 except Exception as exc:          # record the failure so the NEXT request skips this model

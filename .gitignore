@@ -64,3 +64,6 @@ poc/patients/
 
 # POC LLM-polish pool: transient self-healing state, not stable across machines/runs
 tools/poc_llm/_dead_models.json
+
+# MTTS-CAN experiment (Era 28): a cloned third-party repo + model weights + its own 2 GB venv. Not our code; never commit.
+tools/mtts_can/

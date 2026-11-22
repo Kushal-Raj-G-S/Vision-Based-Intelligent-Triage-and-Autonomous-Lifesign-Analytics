@@ -165,8 +165,54 @@ def _stage4(r: dict) -> dict:
             "next": "For the project: validate on a live webcam against a reference device, measure accuracy across skin tones, and improve speech and motion cases."}
 
 
+MIN_RR_READINGS = 10
+LR_AGREE_PCT = 60.0
+
+
+def _stage5(r: dict) -> dict:
+    rr, old = r.get("rr_motion"), r.get("rr_rppg_old")
+    did = ("Breathing was measured from body MOTION, not from skin colour: the left and right shoulder, the chest and the head were "
+           "tracked to a fraction of a pixel every frame, compared with two patches of wall (breathing cannot move a wall), and "
+           "every second the last 30 s of movement was turned into a breathing spectrum. A reading is shown only when it is "
+           "confident; the session result is the median of the shown readings.")
+    found, checks = [], []
+    if "rr_readings_total" not in r:
+        return {"title": "Stage 5 - respiration from body motion", "did": did,
+                "found": ["No respiration data in this run (built before Stage 5 existed, or the feature was off)."],
+                "checks": [_chk("info", "Respiration not measured for this run.")], "next": "Run again with VITAL_RR_MOTION on (default)."}
+    n, shown = r.get("rr_readings_total") or 0, r.get("rr_readings_shown") or 0
+    found.append(f"{n} breathing readings were made, {shown} confident enough to show. "
+                 + (f"Session result {_n(rr)} breaths/min." if rr is not None else "No confident session result."))
+    if r.get("rr_motion_peak") is not None:
+        found.append(f"The whole-run breathing spectrum peaks at {_n(r['rr_motion_peak'])} breaths/min.")
+    checks.append(_chk("pass" if shown >= MIN_RR_READINGS else "warn",
+                       f"{shown} confident readings (needs >= {MIN_RR_READINGS} for a steady session value)."))
+    lr = r.get("rr_lr_agree_pct")
+    if lr is not None:
+        checks.append(_chk("pass" if lr >= LR_AGREE_PCT else "warn",
+                           f"Left and right shoulder - two independent measurements - agreed within 2/min in {lr:.0f}% of readings "
+                           f"(>= {LR_AGREE_PCT:.0f}% expected for real breathing)."))
+    wv = r.get("rr_wall_vetoes") or 0
+    checks.append(_chk("pass" if wv <= max(1, 0.1 * n) else "warn",
+                       f"The wall check rejected {wv} readings as camera shake or light flicker."))
+    if rr is not None and r.get("rr_motion_peak") is not None:
+        d = abs(rr - r["rr_motion_peak"])
+        checks.append(_chk("pass" if d <= 2 else "warn",
+                           f"Second-by-second readings and the whole-run spectrum agree within 2/min (difference {d:.1f})."))
+    if rr is not None:
+        checks.append(_chk("info", f"{'Above' if rr > 20 else 'Not above'} the adult fast-breathing threshold of 20/min ({rr:.1f})."))
+    if old is not None and rr is not None:
+        checks.append(_chk("info", f"The old pulse-based method read {old:.1f}/min for the same run ({abs(old - rr):.1f} apart)."))
+    elif rr is not None:
+        checks.append(_chk("info", "The old pulse-based method produced no confident reading for this run."))
+    checks.append(_chk("info", "Honest limits: validated on one adult webcam recording (paced 10 and 20/min, error 0.2) and on "
+                               "expert-counted children's videos; needs head AND shoulders in view; lags ~20 s after a change."))
+    return {"title": "Stage 5 - respiration from body motion", "did": did, "found": found, "checks": checks,
+            "next": "For the project: more adult recordings with counted breaths (tools/rr_recorder.py) to turn one validated person into many."}
+
+
 def build(r: dict) -> dict:
-    stages = [_stage1(r), _stage2(r), _stage3(r), _stage4(r)]
+    stages = [_stage1(r), _stage2(r), _stage3(r), _stage4(r), _stage5(r)]
     allc = [c for s in stages for c in s["checks"]]
     cnt = {k: sum(c["status"] == k for c in allc) for k in ("pass", "warn", "fail")}
     decisive = stages[0]["checks"] + stages[3]["checks"]           # signal quality and the final answer decide the verdict
@@ -174,6 +220,8 @@ def build(r: dict) -> dict:
     warns = [c["text"] for c in allc if c["status"] == "warn"]
     ens = r.get("ensemble")
     head = f"Heart rate: {ens:.1f} BPM (the number the app shows)." if ens is not None else "No final heart-rate reading was produced for this run."
+    if r.get("rr_motion") is not None:
+        head += f" Breathing: {r['rr_motion']:.1f} breaths/min."
     if fails:
         verdict = "Treat this reading with caution: " + fails[0]
     elif warns:

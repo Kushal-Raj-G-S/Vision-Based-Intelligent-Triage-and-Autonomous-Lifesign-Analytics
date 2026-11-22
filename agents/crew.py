@@ -32,10 +32,13 @@ if nvidia_key:
 
     def _worker(model):
         if model not in _worker_cache:
+            extra = llm_pool.extra_body_for(model)   # e.g. disables hidden reasoning on nemotron-3.5-lightning —
+            kwargs = {"additional_params": {"extra_body": extra}} if extra else {}  # see agents/llm_pool.py CANDIDATES
             _worker_cache[model] = LLM(
                 model=model, provider="openai",
                 base_url=llm_pool.NIM_BASE, api_key=nvidia_key,
                 max_tokens=2000, timeout=30, max_retries=0,
+                **kwargs,
             )
         return _worker_cache[model]
 

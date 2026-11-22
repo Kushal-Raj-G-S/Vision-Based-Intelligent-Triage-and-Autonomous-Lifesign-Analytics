@@ -243,6 +243,11 @@ class SessionState:
     live_resampler: object = None
     last_dsp: object = None
 
+    # Motion respiration (core/rr_motion.py, Era 29): shoulders/chest/head sub-pixel tracking. None when
+    # VITAL_RR_MOTION is off; every consumer then falls back to the rPPG RIV respiration exactly as before.
+    rr_motion: object = None
+    patient_age: Optional[float] = None
+
     # Proof-of-concept folders (core/poc_jobs.py): who the patient is, the live recorder, the uploaded file to analyse after playback
     patient_name: str = ""
     poc_recorder: object = None
@@ -274,6 +279,8 @@ class SessionState:
             self.hr_ensemble = None
         self.live_resampler = None
         self.last_dsp = None
+        self.rr_motion = None
+        self.patient_age = None
         self.poc_recorder = None
         self.poc_video_path = None
         self.poc_submitted = False

@@ -11,8 +11,8 @@ Output folder (one per test):
     02_pulse_signals_chrom_pos/ CHROM and POS pulse waveforms (raw projection -> after band-pass, heartbeats marked)
     03_welch_spectrum/          Welch frequency spectrum of the band-passed pulse
     04_ensemble/                what the selector and the tracker see and choose; the final answer
+    05_respiration_motion/      breathing from body motion: regions, their movement, spectrum, every reading (Era 29)
     summary.txt, result.json    the numbers
-Heart rate only (respiration is not part of this report).
 """
 from __future__ import annotations
 
@@ -70,7 +70,13 @@ def extract_video(video: str, d1: Path) -> dict:
     if cam.dummy_mode:
         raise RuntimeError(f"cannot open video: {video}")
     cam.record_roi_parts = True
+    cam.capture_clean_frame = True
     fps = cam.get_source_fps(30.0)
+    try:
+        from core.rr_motion import LiveMotionRR
+        rr_eng = LiveMotionRR()
+    except Exception:                                                  # noqa: BLE001
+        rr_eng = None
     (d1 / "frames").mkdir(parents=True, exist_ok=True)
     t, rgb, motion, parts, frames = [], [], [], [], []
     i = 0
@@ -78,6 +84,11 @@ def extract_video(video: str, d1: Path) -> dict:
         fb, roi, _moving, mot = cam.get_frame(annotate=False)          # clean frame; ROI numbers identical to annotated mode
         if fb is None:
             break
+        if rr_eng is not None:
+            try:
+                rr_eng.feed(cam.last_clean_frame, i / fps, cam.last_face_box)
+            except Exception:                                          # noqa: BLE001
+                rr_eng = None
         if roi is not None:
             p = (cam.last_roi_parts or {}).get("prod")
             t.append(i / fps); rgb.append(roi); motion.append(float(mot))
@@ -87,8 +98,9 @@ def extract_video(video: str, d1: Path) -> dict:
                 fn.write_bytes(fb)
                 frames.append({"t": i / fps, "file": fn, "box": cam.last_face_box[:4]})
         i += 1
+    rrm = rr_eng.export() if rr_eng is not None else {}
     return {"t": np.array(t), "rgb": np.array(rgb, float), "motion": np.array(motion), "parts": np.array(parts, float),
-            "frames": frames, "fps": fps, "mode": "upload", "n_frames_total": i}
+            "frames": frames, "fps": fps, "mode": "upload", "n_frames_total": i, "rr_motion": rrm}
 
 
 def load_trace(npz: str, d1: Path) -> dict:
@@ -108,8 +120,15 @@ def load_trace(npz: str, d1: Path) -> dict:
     except OSError:
         pass
     t = np.array(z["t"], float)
+    rrm = {}
+    rp = Path(npz).parent / "rr_motion.npz"
+    if rp.exists():
+        try:
+            rrm = {k: v for k, v in np.load(rp, allow_pickle=False).items()}
+        except Exception:                                              # noqa: BLE001
+            rrm = {}
     return {"t": t - t[0], "rgb": np.array(z["rgb"], float), "motion": np.array(z["motion"], float), "parts": np.array(z["parts"], float),
-            "frames": frames, "fps": float(len(t) / max(1e-9, t[-1] - t[0])), "mode": "live", "n_frames_total": int(len(t))}
+            "frames": frames, "fps": float(len(t) / max(1e-9, t[-1] - t[0])), "mode": "live", "n_frames_total": int(len(t)), "rr_motion": rrm}
 
 
 def _uniform(tr: dict):
@@ -444,6 +463,134 @@ def stages234(tr, U, dirs, notes: dict, truth) -> dict:
             "n_selector_decisions": len(ses.sel_hist) if ses is not None else 0, "n_tracker_decisions": len(ses.trk_hist) if ses is not None else 0}
 
 
+# ───────────────────────────── stage 5: respiration ──────────────────────────────────────────────────────────────────
+REGION_COL = {"l_shoulder": "#e8590c", "r_shoulder": "#f08c00", "chest": "#c2255c", "face": "#1c7ed6",
+              "bg_left": "#868e96", "bg_right": "#adb5bd"}
+REGION_NAME = {"l_shoulder": "left shoulder", "r_shoulder": "right shoulder", "chest": "chest", "face": "head",
+               "bg_left": "wall (left)", "bg_right": "wall (right)"}
+
+
+def stage5(tr, d5: Path, notes: dict) -> dict:
+    """Breathing from body motion (core/rr_motion.py): what was tracked, how it moved, the breathing spectrum, every reading.
+    Live runs use the app's OWN saved engine state (rr_motion.npz); uploads run the same engine on the same frames."""
+    import cv2
+    from scipy import signal as sp
+    from core import rr_motion as M
+    plt = _plt()
+    rr = tr.get("rr_motion") or {}
+    if not rr or "Y" not in rr or len(rr["t"]) < 60:
+        (d5 / "respiration_result.txt").write_text(
+            "STAGE 5 - respiration\nNo motion-respiration data for this run (feature off, run too short, or shoulders never in view).\n",
+            encoding="utf-8")
+        return {"rr_motion": None}
+    names = [str(n) for n in rr["names"]]
+    t, Y, rects, sc = np.asarray(rr["t"], float), np.asarray(rr["Y"], float), np.asarray(rr["rects"], float), float(rr["scale"])
+    lo, hi = (float(x) for x in rr["band"])
+    emph = float(rr["emph"])
+    lg = np.asarray(rr["log"], float).reshape(-1, 5)
+    body = [k for k in ("l_shoulder", "r_shoulder", "chest") if k in names]
+    walls = [k for k in names if k.startswith("bg")]
+    ref = np.mean([Y[names.index(k)] for k in walls], 0) if walls else 0.0
+
+    # 1 - where it looked
+    fr = tr["frames"][len(tr["frames"]) // 2] if tr["frames"] else None
+    if fr is not None:
+        img = cv2.imread(str(fr["file"]))
+        if img is not None:
+            for k, (x1, y1, x2, y2) in zip(names, rects):
+                c = REGION_COL.get(k, "#ffffff").lstrip("#")
+                bgr = (int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16))
+                a, b, cc, d = (int(round(v / sc)) for v in (x1, y1, x2, y2))
+                cv2.rectangle(img, (a, b), (cc, d), bgr, 2)
+                cv2.putText(img, REGION_NAME.get(k, k), (a + 4, b + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, bgr, 2)
+            cv2.imwrite(str(d5 / "regions_tracked.png"), img)
+
+    # 2 - how each region moved (the breathing wave), body vs wall
+    rows = body + walls
+    fig, axes = plt.subplots(len(rows), 1, figsize=(11, 1.6 * len(rows) + 0.8), sharex=True)
+    axes = np.atleast_1d(axes)
+    g = np.arange(t[0], t[-1], 1 / 8.0)
+    for ax, k in zip(axes, rows):
+        y = Y[names.index(k)] - (ref if k in body else 0.0)
+        yy = np.interp(g, t, y)
+        if len(yy) > 40:
+            yy = sp.sosfiltfilt(sp.butter(2, (lo, min(hi, 3.9)), btype="band", fs=8.0, output="sos"), sp.detrend(yy))
+        ax.plot(g, yy * 100, color=REGION_COL.get(k, "k"), lw=1.2)
+        ax.set_ylabel(REGION_NAME.get(k, k), rotation=0, ha="right", va="center", fontsize=9)
+        ax.grid(alpha=.3)
+    axes[-1].set_xlabel("time (s)")
+    fig.suptitle("Up-down movement of each region (% of face height, breathing band only): slow regular waves on the body; the wall should stay flat",
+                 fontsize=10)
+    fig.tight_layout(); fig.savefig(d5 / "motion_traces.png", dpi=110); plt.close(fig)
+
+    # 3 - breathing spectrum over the whole tracked span
+    span = float(t[-1] - t[0])
+    fig, ax = plt.subplots(figsize=(11, 3.6))
+    cands = {}
+    for k in rows:
+        y = Y[names.index(k)] - (ref if k in body else 0.0)
+        f, p = M.window_spectrum(t, y, t[-1], span, lo, hi, emph=emph, grid_hz=8.0)
+        if p is None:
+            continue
+        ax.plot(f * 60, p / p.max(), color=REGION_COL.get(k, "k"), lw=2 if k in body else 1,
+                ls="-" if k in body else "--", label=REGION_NAME.get(k, k))
+        if k in body:
+            cands[k] = (f, p, M.spectral_sqi(p))
+    fused = M.fuse(cands)[0] if cands else None
+    if fused:
+        ax.axvline(fused, color="#2b8a3e", lw=2, label=f"whole-run peak {fused:.1f}/min")
+    ax.set_xlabel("breaths per minute"); ax.set_ylabel("relative power"); ax.grid(alpha=.3); ax.legend(fontsize=8, ncol=4)
+    ax.set_title("Breathing spectrum: each body region's movement as frequencies; the tallest SHARED peak is the breathing rate", fontsize=10)
+    fig.tight_layout(); fig.savefig(d5 / "breathing_spectrum.png", dpi=110); plt.close(fig)
+
+    # 4 - every reading over time
+    session = None if np.isnan(float(rr["session"])) else float(rr["session"])
+    old = None
+    if "rr_rppg" in rr and not np.isnan(float(rr["rr_rppg"])):
+        old = float(rr["rr_rppg"])
+    fig, ax = plt.subplots(figsize=(11, 3.4))
+    if len(lg):
+        shown = lg[:, 2] >= 30
+        ax.scatter(lg[shown, 0], lg[shown, 1], s=18, color="#e8590c", label="reading shown (confidence >= 30)")
+        ax.scatter(lg[~shown, 0], lg[~shown, 1], s=18, facecolors="none", edgecolors="#adb5bd", label="reading hidden (not sure)")
+    if session:
+        ax.axhline(session, color="#2b8a3e", lw=2, label=f"session result {session:.1f}/min")
+    if old:
+        ax.axhline(old, color="#1c7ed6", lw=1.5, ls="--", label=f"old pulse-based method {old:.1f}/min")
+    ax.axhline(20, color="#c92a2a", lw=1, ls=":", label="fast-breathing threshold (20)")
+    ax.set_xlabel("time (s)"); ax.set_ylabel("breaths / min"); ax.grid(alpha=.3); ax.legend(fontsize=8, ncol=2)
+    ax.set_title("Every breathing reading made during the run (one per second, each from the last 30 s of movement)", fontsize=10)
+    fig.tight_layout(); fig.savefig(d5 / "readings_timeline.png", dpi=110); plt.close(fig)
+
+    n_total = int(len(lg))
+    n_shown = int((lg[:, 2] >= 30).sum()) if len(lg) else 0
+    lr = lg[:, 3][~np.isnan(lg[:, 3])] if len(lg) else np.array([])
+    lr_pct = float(100 * np.mean(lr <= 2.0)) if len(lr) else None
+    walls_n = int(lg[:, 4].sum()) if len(lg) else 0
+    with open(d5 / "readings.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["t_s", "rr_per_min", "confidence", "left_right_diff", "wall_veto"])
+        w.writerows(lg.tolist())
+    lines = ["STAGE 5 - respiration from body motion (core/rr_motion.py)", "",
+             f"regions tracked: {', '.join(REGION_NAME.get(k, k) for k in names)}",
+             f"search band {lo * 60:.0f}-{hi * 60:.0f} breaths/min, spectrum weighting {emph:g}",
+             f"readings: {n_total} made, {n_shown} confident enough to show",
+             (f"left and right shoulder agreed (within 2/min) in {lr_pct:.0f}% of readings" if lr_pct is not None
+              else "left/right agreement: n/a"),
+             f"wall check vetoed {walls_n} readings (camera shake or light flicker, not breathing)",
+             f"whole-run spectrum peak: {fused:.1f}/min" if fused else "whole-run spectrum peak: n/a",
+             (f"SESSION RESULT (the app's number): {session:.1f} breaths/min" if session
+              else "SESSION RESULT: none (no confident reading)")]
+    if old:
+        lines.append(f"old pulse-based method for comparison: {old:.1f} breaths/min")
+    lines += ["", "Honest limits: validated on one adult (paced 10 and 20/min, error 0.2) and on expert-counted children's videos;",
+              "needs head AND shoulders in view; the number lags ~20 s after breathing changes (30 s window)."]
+    (d5 / "respiration_result.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"rr_motion": session, "rr_motion_peak": fused, "rr_readings_total": n_total, "rr_readings_shown": n_shown,
+            "rr_lr_agree_pct": lr_pct, "rr_wall_vetoes": walls_n, "rr_rppg_old": old,
+            "rr_band": [lo * 60, hi * 60], "rr_regions": names}
+
+
 # ───────────────────────────── driver ────────────────────────────────────────────────────────────────────────────────
 def _page(out: Path) -> None:
     try:
@@ -455,8 +602,9 @@ def _page(out: Path) -> None:
 
 def build(out: Path, name: str, source: str, video: str | None, trace: str | None, truth: float | None) -> dict:
     t0 = time.time()
-    d1, d2, d3, d4 = (out / n for n in ("01_frames_and_rgb", "02_pulse_signals_chrom_pos", "03_welch_spectrum", "04_ensemble"))
-    for d in (d1, d2, d3, d4):
+    d1, d2, d3, d4, d5 = (out / n for n in ("01_frames_and_rgb", "02_pulse_signals_chrom_pos", "03_welch_spectrum", "04_ensemble",
+                                             "05_respiration_motion"))
+    for d in (d1, d2, d3, d4, d5):
         d.mkdir(parents=True, exist_ok=True)
     tr = extract_video(video, d1) if video else load_trace(trace, d1)
     notes = {"name": name, "source": source + (f" ({Path(video).name})" if video else " camera")}
@@ -471,6 +619,11 @@ def build(out: Path, name: str, source: str, video: str | None, trace: str | Non
     U = _uniform(tr)
     result.update(stage1(tr, U, d1, notes))
     result.update(stages234(tr, U, (d2, d3, d4), notes, truth))
+    try:
+        result.update(stage5(tr, d5, notes))
+    except Exception as exc:                                           # noqa: BLE001  never let respiration break the HR report
+        (d5 / "respiration_result.txt").write_text(f"STAGE 5 failed: {type(exc).__name__}: {exc}\n", encoding="utf-8")
+        result["rr_motion"] = None
     result.update({"status": "done", "seconds_to_build": round(time.time() - t0, 1), "duration_s": round(float(U[0][-1]), 1)})
     (out / "result.json").write_text(json.dumps(result, indent=1, default=float), encoding="utf-8")
     sm = ["PROOF-OF-CONCEPT SUMMARY", f"patient: {name} | source: {notes['source']} | duration {result['duration_s']:.0f} s | camera/video rate {tr['fps']:.1f} frames/s", ""]
@@ -479,7 +632,9 @@ def build(out: Path, name: str, source: str, video: str | None, trace: str | Non
             sm.append(f"{k:16s}: {result[k]:.1f} BPM")
     if truth:
         sm.append(f"{'reference':16s}: {truth:.1f} BPM")
-    sm += ["", "Folders: 01 frames + colours, 02 CHROM/POS pulse, 03 Welch spectrum, 04 ensemble. Heart rate only."]
+    if result.get("rr_motion") is not None:
+        sm.append(f"{'respiration':16s}: {result['rr_motion']:.1f} breaths/min (body motion)")
+    sm += ["", "Folders: 01 frames + colours, 02 CHROM/POS pulse, 03 Welch spectrum, 04 ensemble, 05 respiration."]
     (out / "summary.txt").write_text("\n".join(sm) + "\n", encoding="utf-8")
     return result
 

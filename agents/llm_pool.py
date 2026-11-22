@@ -28,20 +28,38 @@ load_dotenv()
 
 NIM_BASE = "https://integrate.api.nvidia.com/v1"
 
-# (model id, quality tier — lower is better). Tier is a judgement about narrative
-# quality; a faster model of a worse tier never outranks a working better tier.
+# (model id, quality tier — lower is better, extra request-body params or None). Tier is a judgement about
+# narrative quality; a faster model of a worse tier never outranks a working better tier.
+#
+# `nemotron-3.5-lightning-30b-a3b` is a reasoning model: without a flag telling it not to, it spends its whole
+# token budget on hidden chain-of-thought (`reasoning_content`) and returns an EMPTY visible answer — this is
+# exactly the "" response this project's live triage runs kept producing with this model, never raised as an
+# error, so the crew looked like it hung/retried for no reason. Confirmed 2026-11-16 by reproducing it directly
+# against this key: `LLM(model=..., max_tokens=500).call(...)` -> `''`. The fix, proven first in the isolated
+# proof-of-concept LLM pool (`core/poc_llm_pool.py`, `core/poc_llm_polish.py` — see
+# `data/evolution/26-poc-llm-polish.md`), is to pass `chat_template_kwargs: {"thinking": false}` in the request
+# body; the same call then returns real content. CrewAI's `LLM` forwards arbitrary extra params placed under
+# `additional_params={"extra_body": {...}}` straight into the underlying request (verified: `additional_params`
+# is spread as-is into the params dict litellm receives) — `agents/crew.py::_worker()` applies this automatically
+# for any candidate listed here with a non-None extra dict.
 CANDIDATES = [
-    ("nvidia/nemotron-3-super-120b-a12b", 0),
-    ("openai/gpt-oss-120b", 0),
-    ("meta/llama-3.2-90b-vision-instruct", 0),
-    ("google/gemma-4-31b-it", 1),
-    ("nvidia/nemotron-3.5-lightning-30b-a3b", 1),
-    ("openai/gpt-oss-20b", 1),
-    ("meta/llama-3.2-11b-vision-instruct", 1),
-    ("mistralai/mistral-nemotron", 1),
-    ("poolside/laguna-xs-2.1", 2),
+    ("nvidia/nemotron-3-super-120b-a12b", 0, None),
+    ("openai/gpt-oss-120b", 0, None),
+    ("meta/llama-3.2-90b-vision-instruct", 0, None),
+    ("google/gemma-4-31b-it", 1, None),
+    ("nvidia/nemotron-3.5-lightning-30b-a3b", 1, {"chat_template_kwargs": {"thinking": False}}),
+    ("openai/gpt-oss-20b", 1, None),
+    ("meta/llama-3.2-11b-vision-instruct", 1, None),
+    ("mistralai/mistral-nemotron", 1, None),
+    ("poolside/laguna-xs-2.1", 2, None),
 ]
-_TIER = dict(CANDIDATES)
+_TIER = {m: t for m, t, _ in CANDIDATES}
+_EXTRA = {m: e for m, _, e in CANDIDATES if e}
+
+
+def extra_body_for(model: str):
+    """Extra NVIDIA-NIM request-body params this model needs (e.g. disabling hidden reasoning), or None."""
+    return _EXTRA.get(model)
 
 PROBE_TIMEOUT_S = 25      # a model slower than this on a one-line prompt is not usable live
 MAX_OK_LATENCY_S = 20     # ...and one slower than this is skipped even if it answers
@@ -68,12 +86,16 @@ def _probe_one(model):
     if not key:
         return None
     t0 = time.time()
+    body = {"model": model, "max_tokens": 400,
+            "messages": [{"role": "user", "content": "In one short sentence, what is a normal adult resting heart rate?"}]}
+    extra = extra_body_for(model)
+    if extra:
+        body.update(extra)             # e.g. chat_template_kwargs: {"thinking": False} — see CANDIDATES above
     try:
         r = requests.post(
             f"{NIM_BASE}/chat/completions",
             headers={"Authorization": f"Bearer {key}"},
-            json={"model": model, "max_tokens": 400,
-                  "messages": [{"role": "user", "content": "In one short sentence, what is a normal adult resting heart rate?"}]},
+            json=body,
             timeout=PROBE_TIMEOUT_S)
         if r.status_code != 200:
             return None
@@ -85,7 +107,7 @@ def _probe_one(model):
 
 def probe_all():
     """Probe every candidate concurrently and refresh the ranking."""
-    models = [m for m, _ in CANDIDATES]
+    models = [m for m, _, _ in CANDIDATES]
     with ThreadPoolExecutor(max_workers=len(models)) as ex:
         results = list(ex.map(_probe_one, models))
     now = time.time()
@@ -135,7 +157,7 @@ def ranked():
     with _lock:
         working = sorted((m for m in _latency if _dead_until.get(m, 0) <= now),
                          key=lambda m: (_TIER.get(m, 9), _latency[m]))
-        untested = [m for m, _ in CANDIDATES
+        untested = [m for m, _, _ in CANDIDATES
                     if m not in _latency and _dead_until.get(m, 0) <= now]
     return working + untested
 
