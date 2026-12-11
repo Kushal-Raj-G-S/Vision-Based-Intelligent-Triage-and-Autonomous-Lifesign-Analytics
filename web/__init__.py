@@ -253,6 +253,7 @@ class SessionState:
     poc_recorder: object = None
     poc_video_path: object = None
     poc_submitted: bool = False
+    poc_run_dir: object = None          # this session's proof folder, linked to the triage record it produces
 
     # Persisted "last good" autonomic values (survive momentary signal loss)
     last_valid_hrv: float = 0.0
@@ -347,3 +348,11 @@ hr_models = _load_hr_models()
 import web.routes  # noqa: E402  (intentionally late import)
 
 log.info("Routes registered. VITAL is ready.")
+
+# Proof reports left unfinished by an earlier run of the app (closed window, crash, restart) are rebuilt from what they saved.
+try:
+    import threading as _th
+    from core import poc_jobs as _poc_jobs
+    _th.Thread(target=_poc_jobs.recover_unfinished, name="poc-recover", daemon=True).start()
+except Exception as _exc:                                              # noqa: BLE001  never let this stop the app
+    log.warning("POC recovery not started: %s", _exc)

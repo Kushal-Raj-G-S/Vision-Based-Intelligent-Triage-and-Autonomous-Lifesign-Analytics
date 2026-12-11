@@ -24,7 +24,13 @@ def _n(v, d=1):
     return "n/a" if v is None or (isinstance(v, float) and math.isnan(v)) else f"{v:.{d}f}"
 
 
+_ALREADY_NEGATIVE = ("still has", "they differ", "No ensemble")
+
+
 def _chk(status: str, text: str) -> dict:
+    # check sentences state what is EXPECTED; when it did not hold, say so up front so it can never read as a pass
+    if status in ("warn", "fail") and not any(k in text for k in _ALREADY_NEGATIVE):
+        text = "Not met: " + text
     return {"status": status, "text": text}
 
 
@@ -59,6 +65,9 @@ def _stage1(r: dict) -> dict:
                            f"The face was found in {pct:.0f}% of the frames (needs >= {MIN_FACE_PCT:.0f}% for a steady signal)."))
     if dur is not None:
         checks.append(_chk("pass" if dur >= MIN_SECONDS else "warn", f"Recording length {dur:.0f} s (>= {MIN_SECONDS:.0f} s gives a stable reading)."))
+    if fps:
+        checks.append(_chk("pass" if fps >= 10 else "warn", f"The camera delivered {fps:.1f} frames per second (>= 10 needed for a "
+                                                             "reliable pulse; 25-30 is normal)."))
     return {"title": "Stage 1 - frames and the average red, green, blue", "did": did, "found": found, "checks": checks,
             "next": "Stage 2 combines the three colours with two formulas (CHROM and POS) so lighting changes cancel and only the pulse is left."}
 
@@ -159,7 +168,7 @@ def _stage4(r: dict) -> dict:
             checks.append(_chk("info", f"Classical CHROM alone: error {abs(cl - ref):.1f} BPM."))
     else:
         checks.append(_chk("info", "No reference device was used for this recording, so no error can be reported - only whether the stages agree."))
-    checks.append(_chk("info", "Honest limits: heart rate only; the models were trained on public recorded datasets (a clip from them gives an optimistic result); "
+    checks.append(_chk("info", "Honest limits (heart rate; breathing has its own in stage 8): the models were trained on public recorded datasets (a clip from them gives an optimistic result); "
                                "the realistic error on new people is about 3.9 BPM (125 recorded sessions, 75 people); live-webcam accuracy is not validated."))
     return {"title": "Stage 4 - the ensemble and the final heart rate", "did": did, "found": found, "checks": checks,
             "next": "For the project: validate on a live webcam against a reference device, measure accuracy across skin tones, and improve speech and motion cases."}
@@ -167,52 +176,112 @@ def _stage4(r: dict) -> dict:
 
 MIN_RR_READINGS = 10
 LR_AGREE_PCT = 60.0
+BODY_WALL_MIN = 2.0
+NO_RR = {"found": ["No breathing data in this run (built before the breathing stages existed, or the feature was off)."],
+         "checks": [_chk("info", "Breathing not measured for this run.")], "next": "Run again with VITAL_RR_MOTION on (default)."}
 
 
 def _stage5(r: dict) -> dict:
-    rr, old = r.get("rr_motion"), r.get("rr_rppg_old")
-    did = ("Breathing was measured from body MOTION, not from skin colour: the left and right shoulder, the chest and the head were "
-           "tracked to a fraction of a pixel every frame, compared with two patches of wall (breathing cannot move a wall), and "
-           "every second the last 30 s of movement was turned into a breathing spectrum. A reading is shown only when it is "
-           "confident; the session result is the median of the shown readings.")
-    found, checks = [], []
+    did = ("Breathing was looked for in body MOTION, not skin colour. Boxes were placed from the face position on the left "
+           "and right shoulder, the chest and the head, plus two patches of wall as a control (breathing cannot move a wall). "
+           "Each box was followed to a fraction of a pixel in every frame.")
+    t = "Stage 5 - where breathing was looked for"
     if "rr_readings_total" not in r:
-        return {"title": "Stage 5 - respiration from body motion", "did": did,
-                "found": ["No respiration data in this run (built before Stage 5 existed, or the feature was off)."],
-                "checks": [_chk("info", "Respiration not measured for this run.")], "next": "Run again with VITAL_RR_MOTION on (default)."}
+        return {"title": t, "did": did, **NO_RR}
+    ratio, regs = r.get("rr_body_wall_ratio"), r.get("rr_regions") or []
+    body = [x for x in regs if x in ("l_shoulder", "r_shoulder", "chest")]
+    found = [f"{len(regs)} regions tracked ({len(body)} on the body)."]
+    checks = [_chk("pass" if len(body) >= 2 else "warn", f"{len(body)} body regions found (both shoulders in view gives the "
+                                                         "left/right cross-check; needs head AND shoulders in the frame).")]
+    if ratio is not None:
+        found.append(f"At breathing speed the body moved {ratio:.1f}x more than the wall.")
+        checks.append(_chk("pass" if ratio >= BODY_WALL_MIN else "warn",
+                           f"Body movement is {ratio:.1f}x the wall's (>= {BODY_WALL_MIN:.0f}x expected if the movement is the "
+                           "person, not the camera)."))
+    if r.get("rr_inhale_frame_t") is not None:
+        found.append(f"One full breath shown frame-by-frame: out at {r['rr_exhale_frame_t']:.0f} s, in at "
+                     f"{r['rr_inhale_frame_t']:.0f} s; the difference picture shows which pixels moved.")
+    return {"title": t, "did": did, "found": found, "checks": checks,
+            "next": "The position of every box, every frame, goes to stage 6 to become a breathing wave."}
+
+
+def _stage6(r: dict) -> dict:
+    did = ("Each region's up-down position was cleaned in three steps: the wall's movement was subtracted (camera shake, "
+           "light flicker), slow drift was removed, and only breathing speeds were kept. The body regions were then "
+           "combined into one breathing wave and every breath was found and counted one by one - like counting heartbeats.")
+    t = "Stage 6 - the breathing wave and every breath counted"
+    if "rr_readings_total" not in r:
+        return {"title": t, "did": did, **NO_RR}
+    n, rc, cv = r.get("rr_breaths_counted"), r.get("rr_from_count"), r.get("rr_interval_cv")
+    found = [f"{n} breaths counted; median breath-to-breath rate {_n(rc)} breaths/min." if rc else f"{n} breaths counted."]
+    checks = []
+    if rc is not None and r.get("rr_motion_peak") is not None:
+        d = abs(rc - r["rr_motion_peak"])
+        checks.append(_chk("pass" if d <= 3 else "warn",
+                           f"Two independent ways to the rate: counting breaths one by one gives {rc:.1f}/min, the frequency "
+                           f"method in stage 7 gives {r['rr_motion_peak']:.1f}/min - "
+                           + (f"they agree (difference {d:.1f}, within 3)." if d <= 3 else
+                              f"they differ by {d:.1f} (more than 3). Expected if the breathing rate CHANGED during the run "
+                              "(the count follows the most breaths, the spectrum the strongest rhythm); otherwise treat the "
+                              "result with caution.")))
+    if cv is not None:
+        checks.append(_chk("info", f"Breath-to-breath variation {100 * cv:.0f}% (regular quiet breathing is usually below ~30%; "
+                                   "talking, sighs or a change of pace raise it)."))
+    return {"title": t, "did": did, "found": found, "checks": checks,
+            "next": "The same cleaned waves go to stage 7, which measures the rate from their frequencies instead."}
+
+
+def _stage7(r: dict) -> dict:
+    did = ("Each body region's breathing wave was turned into a spectrum (how much movement there is at each breathing rate). "
+           "Where the regions share one tall peak, that is the breathing rate. The same was done every second over the last "
+           "20 s to show the breathing rate over time.")
+    t = "Stage 7 - breathing spectrum and rate over time"
+    if "rr_readings_total" not in r:
+        return {"title": t, "did": did, **NO_RR}
+    pk, sh = r.get("rr_motion_peak"), r.get("rr_peak_sharpness")
+    found = [f"Shared peak {_n(pk)} breaths/min (search range {r['rr_band'][0]:.0f}-{r['rr_band'][1]:.0f})." if pk else
+             "No shared peak."]
+    checks = []
+    if sh is not None:
+        checks.append(_chk("pass" if sh >= 0.3 else "warn", f"Peak sharpness {sh:.2f} (share of breathing-band power in the "
+                                                            "peak; >= 0.30 = one clear rhythm rather than noise)."))
+    return {"title": t, "did": did, "found": found, "checks": checks,
+            "next": "Stage 8 decides, second by second, which readings are trustworthy enough to show."}
+
+
+def _stage8(r: dict) -> dict:
+    rr, old = r.get("rr_motion"), r.get("rr_rppg_old")
+    did = ("Every second a reading was made from the last 20 s. It was SHOWN only if confident: a sharp peak, raised when the "
+           "left and right shoulder (two independent measurements) agree, cut when they disagree, and vetoed when the wall "
+           "shows the same rhythm. The session result is the median of the shown readings.")
+    t = "Stage 8 - the decision and the final breathing rate"
+    if "rr_readings_total" not in r:
+        return {"title": t, "did": did, **NO_RR}
     n, shown = r.get("rr_readings_total") or 0, r.get("rr_readings_shown") or 0
-    found.append(f"{n} breathing readings were made, {shown} confident enough to show. "
-                 + (f"Session result {_n(rr)} breaths/min." if rr is not None else "No confident session result."))
-    if r.get("rr_motion_peak") is not None:
-        found.append(f"The whole-run breathing spectrum peaks at {_n(r['rr_motion_peak'])} breaths/min.")
-    checks.append(_chk("pass" if shown >= MIN_RR_READINGS else "warn",
-                       f"{shown} confident readings (needs >= {MIN_RR_READINGS} for a steady session value)."))
+    found = [f"{n} readings made, {shown} shown. " + (f"Session result {_n(rr)} breaths/min." if rr is not None
+                                                     else "No confident session result.")]
+    checks = [_chk("pass" if shown >= MIN_RR_READINGS else "warn",
+                   f"{shown} confident readings (needs >= {MIN_RR_READINGS} for a steady session value).")]
     lr = r.get("rr_lr_agree_pct")
     if lr is not None:
         checks.append(_chk("pass" if lr >= LR_AGREE_PCT else "warn",
-                           f"Left and right shoulder - two independent measurements - agreed within 2/min in {lr:.0f}% of readings "
-                           f"(>= {LR_AGREE_PCT:.0f}% expected for real breathing)."))
+                           f"Left and right shoulder agreed within 2/min in {lr:.0f}% of readings (>= {LR_AGREE_PCT:.0f}% expected)."))
     wv = r.get("rr_wall_vetoes") or 0
-    checks.append(_chk("pass" if wv <= max(1, 0.1 * n) else "warn",
-                       f"The wall check rejected {wv} readings as camera shake or light flicker."))
-    if rr is not None and r.get("rr_motion_peak") is not None:
-        d = abs(rr - r["rr_motion_peak"])
-        checks.append(_chk("pass" if d <= 2 else "warn",
-                           f"Second-by-second readings and the whole-run spectrum agree within 2/min (difference {d:.1f})."))
+    checks.append(_chk("pass" if wv <= max(1, 0.1 * n) else "warn", f"The wall check rejected {wv} readings as camera movement."))
     if rr is not None:
-        checks.append(_chk("info", f"{'Above' if rr > 20 else 'Not above'} the adult fast-breathing threshold of 20/min ({rr:.1f})."))
+        checks.append(_chk("info", f"{'Above' if rr > 20 else 'Not above'} the adult fast-breathing line of 20/min ({rr:.1f})."))
     if old is not None and rr is not None:
         checks.append(_chk("info", f"The old pulse-based method read {old:.1f}/min for the same run ({abs(old - rr):.1f} apart)."))
     elif rr is not None:
         checks.append(_chk("info", "The old pulse-based method produced no confident reading for this run."))
-    checks.append(_chk("info", "Honest limits: validated on one adult webcam recording (paced 10 and 20/min, error 0.2) and on "
-                               "expert-counted children's videos; needs head AND shoulders in view; lags ~20 s after a change."))
-    return {"title": "Stage 5 - respiration from body motion", "did": did, "found": found, "checks": checks,
+    checks.append(_chk("info", "Honest limits: validated on one adult webcam recording (paced 10 and 20/min, error 0.3) and on "
+                               "expert-counted children's videos; needs head AND shoulders in view; lags ~15 s after a change."))
+    return {"title": t, "did": did, "found": found, "checks": checks,
             "next": "For the project: more adult recordings with counted breaths (tools/rr_recorder.py) to turn one validated person into many."}
 
 
 def build(r: dict) -> dict:
-    stages = [_stage1(r), _stage2(r), _stage3(r), _stage4(r), _stage5(r)]
+    stages = [_stage1(r), _stage2(r), _stage3(r), _stage4(r), _stage5(r), _stage6(r), _stage7(r), _stage8(r)]
     allc = [c for s in stages for c in s["checks"]]
     cnt = {k: sum(c["status"] == k for c in allc) for k in ("pass", "warn", "fail")}
     decisive = stages[0]["checks"] + stages[3]["checks"]           # signal quality and the final answer decide the verdict

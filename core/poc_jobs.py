@@ -32,6 +32,7 @@ log = logging.getLogger("vital.poc")
 ROOT = Path(__file__).resolve().parent.parent
 POC_ROOT = ROOT / "poc" / "patients"
 MAX_PARALLEL = 2
+CHECKPOINT_S = 10.0                 # live sessions are saved to disk this often while they run
 MAX_TRACE_ROWS = 200_000            # ~55 min at 60 rows/s; a longer live session is simply not recorded past this
 _SEM = threading.Semaphore(MAX_PARALLEL)
 
@@ -54,6 +55,66 @@ def llm_polish_enabled() -> bool:
 def _safe(name: str) -> str:
     s = re.sub(r"[^A-Za-z0-9._ -]+", "_", (name or "").strip()).strip(" ._")[:60]
     return s or "Unnamed"
+
+
+RECORDS = POC_ROOT / "_records.json"          # triage record id -> proof folder (relative to POC_ROOT)
+
+
+def link_record(record_id: str, run_dir) -> None:
+    """Remember which proof folder belongs to a triage record, so the dashboard can open its report. Never raises."""
+    if not record_id or not run_dir:
+        return
+    try:
+        import json
+        rel = Path(run_dir).resolve().relative_to(POC_ROOT.resolve()).as_posix()
+        data = json.loads(RECORDS.read_text(encoding="utf-8")) if RECORDS.exists() else {}
+        data[str(record_id)] = rel
+        RECORDS.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except Exception as exc:                                       # noqa: BLE001
+        log.debug("POC link_record failed: %s", exc)
+
+
+def find_run(record_id: str, name: str = "", ts: str = "", source: str = "") -> Optional[str]:
+    """Proof folder (relative to POC_ROOT) for a triage record: the saved link if there is one; otherwise, for records
+    made before links existed, the same patient's run that STARTED closest before the record's time (within 3 h),
+    preferring the same source (live / upload)."""
+    import json
+    from datetime import datetime
+    try:
+        data = json.loads(RECORDS.read_text(encoding="utf-8")) if RECORDS.exists() else {}
+        rel = data.get(str(record_id))
+        if rel and (POC_ROOT / rel).is_dir():
+            return rel
+    except Exception:                                              # noqa: BLE001
+        pass
+    if not name:
+        return None
+    pdir = POC_ROOT / _safe(name)
+    if not pdir.is_dir():
+        return None
+    try:
+        t_rec = datetime.strptime(ts[:19], "%Y-%m-%d %H:%M:%S") if ts else None
+    except ValueError:
+        t_rec = None
+    best = None
+    for r in pdir.iterdir():
+        if not r.is_dir() or len(r.name) < 15:
+            continue
+        try:
+            t_run = datetime.strptime(r.name[:15], "%Y%m%d_%H%M%S")
+        except ValueError:
+            continue
+        src = "live" if "_live" in r.name else "upload"
+        if t_rec is not None:
+            gap = (t_rec - t_run).total_seconds()
+            if gap < -120 or gap > 3 * 3600:
+                continue
+        else:
+            gap = -t_run.timestamp()                           # no time given: newest run wins
+        key = (0 if (not source or (source == "live") == (src == "live")) else 1, gap)
+        if best is None or key < best[0]:
+            best = (key, r)
+    return best[1].relative_to(POC_ROOT).as_posix() if best else None
 
 
 def new_run_dir(patient: str, source: str) -> Path:
@@ -82,7 +143,7 @@ def _status(run_dir: Path, **kw) -> None:
 def _run(run_dir: Path, args: list) -> None:
     with _SEM:
         try:
-            _status(run_dir, state="running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
+            _status(run_dir, state="running", started=time.strftime("%Y-%m-%d %H:%M:%S"), heartbeat=time.time())
             refresh(run_dir)
             flags = 0
             if os.name == "nt":
@@ -157,6 +218,8 @@ class LiveTraceRecorder:
         self._last_save = -1e9
         self._t0 = None
         self._closed = False
+        self._last_ckpt = None
+        self.rr_engine = None               # set by the app: the live breathing engine, checkpointed with the trace
         _status(self.run_dir, state="recording", patient=patient, source="live")
 
     def add(self, now: float, rgb, motion: float, parts, clean_frame, face_box) -> None:
@@ -174,8 +237,24 @@ class LiveTraceRecorder:
                 if cv2.imwrite(str(self.frames_dir / name), clean_frame):
                     self.frame_t.append(now - self._t0); self.frame_files.append(name); self.frame_boxes.append(list(face_box[:4]))
                     self._last_save = now
+            if self._last_ckpt is None:
+                self._last_ckpt = now
+            elif now - self._last_ckpt >= CHECKPOINT_S:                # a crash / closed window mid-session still leaves a report
+                self._last_ckpt = now
+                self._save_trace()
+                eng = self.rr_engine() if callable(self.rr_engine) else self.rr_engine
+                if eng is not None:
+                    self.attach_rr_motion(eng)
         except Exception as exc:                                       # noqa: BLE001
             log.debug("POC recorder add failed: %s", exc)
+
+    def _save_trace(self) -> None:
+        import numpy as np
+        tmp = self.run_dir / "live_trace.tmp.npz"
+        np.savez_compressed(tmp, t=np.array(self.t), rgb=np.array(self.rgb), motion=np.array(self.motion),
+                            parts=np.array(self.parts), frame_t=np.array(self.frame_t), frame_files=np.array(self.frame_files),
+                            frame_boxes=np.array(self.frame_boxes).reshape(-1, 4))
+        os.replace(tmp, self.run_dir / "live_trace.npz")                # never leave a half-written file behind
 
     def attach_rr_motion(self, engine, rr_rppg=None) -> None:
         """Save the live session's own motion-respiration state (core/rr_motion.LiveMotionRR) next to the trace, so the
@@ -191,6 +270,9 @@ class LiveTraceRecorder:
                 if len(ex["log"]):
                     ex["log"][:, 0] -= (self._t0 or 0.0)
                 ex["t_anchor"] = ex["t_anchor"] - (self._t0 or 0.0)
+                if "anchors" in ex and len(ex["anchors"]):
+                    ex["anchors"] = ex["anchors"].copy()
+                    ex["anchors"][:, 0] -= (self._t0 or 0.0)
                 ex["rr_rppg"] = float("nan") if rr_rppg is None else float(rr_rppg)
                 np.savez_compressed(self.run_dir / "rr_motion.npz", **ex)
         except Exception as exc:                                       # noqa: BLE001
@@ -202,18 +284,73 @@ class LiveTraceRecorder:
             return None
         self._closed = True
         try:
-            if len(self.t) < 90:                                       # < ~3 s: nothing worth analysing
-                _status(self.run_dir, state="skipped", reason=f"only {len(self.t)} frames with a face")
+            span = (self.t[-1] - self.t[0]) if len(self.t) > 1 else 0.0
+            if len(self.t) < 10 or span < 3.0:                          # judged by TIME, not frame count: a slow camera still counts
+                _status(self.run_dir, state="skipped", reason=f"only {span:.0f} s / {len(self.t)} frames with a face")
                 return None
-            import numpy as np
-            np.savez_compressed(self.run_dir / "live_trace.npz", t=np.array(self.t), rgb=np.array(self.rgb), motion=np.array(self.motion),
-                                parts=np.array(self.parts), frame_t=np.array(self.frame_t), frame_files=np.array(self.frame_files),
-                                frame_boxes=np.array(self.frame_boxes).reshape(-1, 4))
+            self._save_trace()
             return _submit(self.run_dir, ["--trace", str(self.run_dir / "live_trace.npz"), "--out", str(self.run_dir), "--name", self.patient or "Unnamed",
                                           "--source", "live"], {"patient": self.patient, "source": "live", "frames": len(self.t)})
         except Exception as exc:                                       # noqa: BLE001
             log.warning("POC live finish failed: %s", exc)
             return None
+
+
+STALE_S = 180                       # a build whose report process wrote nothing for this long is no longer running
+
+
+def recover_unfinished() -> int:
+    """On app start: rebuild every run that a closed / crashed / restarted app left unfinished (recording, queued,
+    running, or a build that stopped half-way), from whatever was saved. Returns how many were re-queued. Never raises."""
+    if not enabled():
+        return 0
+    n = 0
+    try:
+        for st_path in POC_ROOT.glob("*/*/status.json"):
+            run = st_path.parent
+            try:
+                st = json.loads(st_path.read_text(encoding="utf-8"))
+                rs = json.loads((run / "result.json").read_text(encoding="utf-8")) if (run / "result.json").exists() else {}
+            except Exception:                                          # noqa: BLE001
+                continue
+            unfinished = st.get("state") in ("recording", "queued", "running") or rs.get("status") == "building"
+            if not unfinished:
+                continue
+            if time.time() - float(st.get("heartbeat") or 0) < STALE_S:
+                continue                                               # its report process is still writing
+            trace, video = run / "live_trace.npz", st.get("video")
+            if trace.exists():
+                args = ["--trace", str(trace), "--out", str(run), "--name", st.get("patient") or run.parent.name, "--source", "live"]
+            elif video and Path(video).exists():
+                args = ["--video", str(video), "--out", str(run), "--name", st.get("patient") or run.parent.name, "--source", "upload"]
+            else:
+                _status(run, state="failed", error="the app stopped before any data of this run was saved")
+                refresh(run)
+                continue
+            _status(run, recovered=time.strftime("%Y-%m-%d %H:%M:%S"))
+            if _submit(run, args, {}) is not None:
+                n += 1
+        if n:
+            log.info("POC: re-queued %d unfinished report(s) left by an earlier run of the app", n)
+    except Exception as exc:                                           # noqa: BLE001
+        log.warning("POC recovery failed: %s", exc)
+    return n
+
+
+def rebuild(run_dir) -> Optional[Path]:
+    """Rebuild one run's report from what it saved (used by scripts/poc_rebuild.py). Runs in the calling thread."""
+    run = Path(run_dir)
+    st = json.loads((run / "status.json").read_text(encoding="utf-8")) if (run / "status.json").exists() else {}
+    name = st.get("patient") or run.parent.name
+    if (run / "live_trace.npz").exists():
+        args = ["--trace", str(run / "live_trace.npz"), "--out", str(run), "--name", name, "--source", "live"]
+    elif st.get("video") and Path(st["video"]).exists():
+        args = ["--video", str(st["video"]), "--out", str(run), "--name", name, "--source", "upload"]
+    else:
+        raise FileNotFoundError(f"{run}: no live_trace.npz and no source video to rebuild from")
+    _status(run, state="queued")
+    _run(run, args)
+    return run
 
 
 def write_index() -> None:

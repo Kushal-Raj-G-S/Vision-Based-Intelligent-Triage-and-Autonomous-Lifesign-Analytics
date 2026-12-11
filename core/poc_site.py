@@ -158,7 +158,7 @@ def build_run_page(run: Path) -> None:
         stats += f'<div class="card stat"><div class="v">{_fmt(rs["rr_rppg_old"])}</div><div class="k">Breathing, old pulse method &middot; per min</div></div>'
 
     con = None
-    if rs and rs.get("status") == "done":
+    if rs and rs.get("status") in ("done", "partial", "building"):
         try:
             from core import poc_conclusions
             con = poc_conclusions.build(rs)
@@ -173,6 +173,20 @@ def build_run_page(run: Path) -> None:
         body.append(f'<div class="callout"><b>The build failed.</b> Last lines of build.log:<pre class="note">{html.escape(_read(run / "build.log")[-900:])}</pre></div>')
     elif rs.get("status") == "too_short":
         body.append(f'<div class="callout">{html.escape(_read(run / "summary.txt").strip())}</div>')
+    if rs.get("status") == "building" and state not in ("queued", "running", "recording"):
+        body.append('<div class="callout"><b>This build was interrupted</b> (the app was closed or restarted while it ran). '
+                    'Everything below was finished before that. It is rebuilt automatically the next time the app starts.</div>')
+    probs = [f"<li><b>{html.escape(k)}</b> skipped: {html.escape(v)}</li>" for k, v in (rs.get("stage_skipped") or {}).items()]
+    probs += [f"<li><b>{html.escape(k)}</b> could not be built ({html.escape(v)}); details in that stage's folder, STAGE_FAILED.txt</li>"
+              for k, v in (rs.get("stage_errors") or {}).items()]
+    if probs:
+        body.append('<div class="callout"><b>Partial report.</b> Every stage that the data allowed is shown below; '
+                    f'these were not:<ul>{"".join(probs)}</ul></div>')
+    fps = rs.get("fps_measured")
+    if isinstance(fps, (int, float)) and 0 < fps < 10:
+        body.append(f'<div class="callout"><b>Slow camera: {fps:.1f} frames per second</b> reached the app during this run '
+                    '(a busy laptop or dim light; 25-30 is normal). Live frames are re-timed onto a steady 30 per second grid, '
+                    'so every stage still runs, but the readings are less reliable.</div>')
     stage1 = (_figure(run, "01_frames_and_rgb/contact_sheet_with_patches.png",
                       "<b>Video &rarr; frames.</b> The recording is split into frames. The green box is the detected face; the three small boxes are the skin patches "
                       "(forehead, left cheek, right cheek) whose colours are averaged in every frame.")
@@ -194,28 +208,43 @@ def build_run_page(run: Path) -> None:
               + _figure(run, "04_ensemble/tracker_posterior.png", "<b>Spectro-temporal tracker.</b> A small convolutional network looks at the last 11 spectra. Bright = it is confident the heart rate is there; it favours peaks that persist over time.")
               + _figure(run, "04_ensemble/decisions_timeline.png", "<b>Every decision.</b> Blue = selector, orange = tracker; the final answer is the median of each, then their mean (green line).")
               + _note(run, "04_ensemble/ensemble_result.txt"))
-    stage5 = (_figure(run, "05_respiration_motion/regions_tracked.png",
-                      "<b>What was tracked.</b> Left and right shoulder, chest and head (coloured boxes) and two patches of wall (grey). "
-                      "Each box is followed to a fraction of a pixel in every frame.")
-              + _figure(run, "05_respiration_motion/motion_traces.png",
-                        "<b>How each region moved.</b> Up-down movement, breathing band only. Breathing shows as slow regular waves on the "
-                        "shoulders and chest; the wall should stay flat - if it moves too, that is the camera, not breathing.")
-              + _figure(run, "05_respiration_motion/breathing_spectrum.png",
-                        "<b>Breathing spectrum.</b> Each region's movement as frequencies. Where the body regions share one tall peak, "
-                        "that is the breathing rate (green line).")
-              + _figure(run, "05_respiration_motion/readings_timeline.png",
-                        "<b>Every reading.</b> One reading per second from the last 30 s. Orange = confident and shown, grey = not sure "
-                        "and hidden. Green = the session result; blue dashed = the old pulse-based method.")
-              + _note(run, "05_respiration_motion/respiration_result.txt"))
+    def _f(rel, cap):
+        return _figure(run, rel, cap)
+    stage5 = (_f("05_breathing_regions/regions_tracked.png", "<b>What was tracked.</b> Left and right shoulder, chest and head "
+                 "(coloured) and two patches of wall (grey) as a control. Each box is followed to a fraction of a pixel every frame.")
+              + _f("05_breathing_regions/regions_over_time.png", "<b>The boxes over the whole run.</b> They stay on the same body parts.")
+              + _f("05_breathing_regions/inhale_vs_exhale.png", "<b>One breath, frame by frame.</b> Breath out, breath in, and what "
+                   "moved between them (brightness changes cancelled). Breathing lights up the shoulder and collar outlines; "
+                   "a still wall stays dark.")
+              + _f("05_breathing_regions/movement_per_region.png", "<b>How much each region moved at breathing speed.</b> The body "
+                   "should move clearly more than the wall.")
+              + _note(run, "05_breathing_regions/regions.txt"))
+    stage6 = (_f("06_breathing_waveform/raw_to_clean.png", "<b>From raw position to a breathing wave.</b> Raw up-down position "
+                 "(drifts), minus the wall (camera shake removed), then only breathing speeds kept.")
+              + _f("06_breathing_waveform/all_regions_same_scale.png", "<b>Every region on the same scale.</b> The body breathes, "
+                   "the wall stays flat.")
+              + _f("06_breathing_waveform/breaths_counted.png", "<b>Every breath, counted one by one.</b> Green dots = the top of "
+                   "each breath; below, the breath-to-breath rate. An independent check on the frequency method in stage 7."))
+    stage7 = (_f("07_breathing_spectrum/breathing_spectrum.png", "<b>Breathing spectrum.</b> Each region's movement as "
+                 "frequencies; where the body regions share one tall peak, that is the breathing rate.")
+              + _f("07_breathing_spectrum/rate_over_time.png", "<b>Breathing rate over time.</b> Bright = where the breathing power "
+                   "is in each 20 s window (as in the app); green dots = the readings the app made.")
+              + _note(run, "07_breathing_spectrum/peaks.txt"))
+    stage8 = (_f("08_breathing_decision/decision_timeline.png", "<b>Why each reading was shown or hidden.</b> Confidence (shown "
+                 "above the dotted line), left vs right shoulder agreement, and every reading: orange = shown, grey = hidden, "
+                 "x = wall veto. Green = session result; blue dashed = the old pulse-based method.")
+              + _note(run, "08_breathing_decision/respiration_result.txt"))
     downloads = [(r, f) for r, f in (("01_frames_and_rgb/rgb_per_frame.csv", "RGB per frame (CSV)"), ("02_pulse_signals_chrom_pos/pulse_last10s.csv", "Pulse waveforms, last 10 s (CSV)"),
-                                      ("05_respiration_motion/readings.csv", "Breathing readings (CSV)"),
+                                      ("06_breathing_waveform/breaths.csv", "Every breath (CSV)"),
+                                      ("06_breathing_waveform/breathing_wave.csv", "Breathing wave (CSV)"),
+                                      ("08_breathing_decision/readings.csv", "Breathing readings (CSV)"),
                                       ("summary.txt", "summary.txt"), ("result.json", "result.json")) if (run / r).exists()]
     dl = " &middot; ".join(f'<a href="{_u(r)}">{html.escape(f)}</a>' for r, f in downloads)
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(name)} &middot; proof of concept</title><style>{CSS}</style></head><body>
 <header class="top"><div class="wrap"><div class="logo">V</div><div><h1>VITAL &middot; Proof of concept</h1><div class="sub">How the heart-rate and breathing numbers were produced, stage by stage</div></div>
 <div style="margin-left:auto"><a class="btn" href="../../index.html">&larr; All runs</a></div></div></header>
-<nav class="stages"><div class="wrap"><a href="#top">Result</a><a href="#s1">1 Frames &amp; colours</a><a href="#s2">2 Pulse signals</a><a href="#s3">3 Frequency spectrum</a><a href="#s4">4 Ensemble</a><a href="#s5">5 Respiration</a></div></nav>
+<nav class="stages"><div class="wrap"><a href="#top">Result</a><a href="#s1">1 Frames &amp; colours</a><a href="#s2">2 Pulse signals</a><a href="#s3">3 Frequency spectrum</a><a href="#s4">4 Ensemble</a><a href="#s5">5 Breathing: where</a><a href="#s6">6 Breathing wave</a><a href="#s7">7 Breathing spectrum</a><a href="#s8">8 Breathing decision</a></div></nav>
 <div class="wrap" id="top">
 <section style="margin-top:26px"><h2>{html.escape(name)} <span class="pill {html.escape(source)}">{html.escape(source or 'run')}</span> <span class="pill {html.escape(state)}">{html.escape(state)}</span></h2>
 <div class="sub">{html.escape(when)} &middot; {_fmt(rs.get('duration_s'), ' s') if rs.get('duration_s') else ''} &middot; {rs.get('fps_measured', '')} frames/s &middot; face found in {rs.get('frames_with_face', '&ndash;')} of {rs.get('frames_total', '&ndash;')} frames</div>
@@ -223,14 +252,17 @@ def build_run_page(run: Path) -> None:
 <div class="grid g4" style="margin-top:14px">{stats}</div>
 {_short_html(con) if con else ''}
 {_polish_html(polish, 'headline')}
-<div class="flow"><a href="#s1">Video</a><i>&rarr;</i><a href="#s1">Frames</a><i>&rarr;</i><a href="#s1">Average R,G,B</a><i>&rarr;</i><a href="#s2">CHROM / POS pulse</a><i>&rarr;</i><a href="#s3">Band-pass + Welch spectrum</a><i>&rarr;</i><a href="#s4">Selector + tracker</a><i>&rarr;</i><a href="#s4"><b>Heart rate</b></a><i>&middot;</i><a href="#s5">Shoulder / chest motion</a><i>&rarr;</i><a href="#s5"><b>Breathing</b></a></div></section>
+<div class="flow"><a href="#s1">Video</a><i>&rarr;</i><a href="#s1">Frames</a><i>&rarr;</i><a href="#s1">Average R,G,B</a><i>&rarr;</i><a href="#s2">CHROM / POS pulse</a><i>&rarr;</i><a href="#s3">Band-pass + Welch spectrum</a><i>&rarr;</i><a href="#s4">Selector + tracker</a><i>&rarr;</i><a href="#s4"><b>Heart rate</b></a><i>&middot;</i><a href="#s5">Shoulder / chest boxes</a><i>&rarr;</i><a href="#s6">Breathing wave</a><i>&rarr;</i><a href="#s7">Spectrum</a><i>&rarr;</i><a href="#s8"><b>Breathing</b></a></div></section>
 <section class="stage" id="s1"><h2><span class="n">1</span>Video to frames, and the average red, green and blue</h2>{stage1}{_concl_html(con["stages"][0]) if con else ""}{_polish_html(polish, "stage1")}</section>
 <section class="stage" id="s2"><h2><span class="n">2</span>CHROM and POS: colours to a pulse signal</h2>{stage2}{_concl_html(con["stages"][1]) if con else ""}{_polish_html(polish, "stage2")}</section>
 <section class="stage" id="s3"><h2><span class="n">3</span>Welch transform: pulse to frequency</h2>{stage3}{_concl_html(con["stages"][2]) if con else ""}{_polish_html(polish, "stage3")}</section>
 <section class="stage" id="s4"><h2><span class="n">4</span>The ensemble: choosing the heart rate</h2>{stage4}{_concl_html(con["stages"][3]) if con else ""}{_polish_html(polish, "stage4")}</section>
-<section class="stage" id="s5"><h2><span class="n">5</span>Breathing from body motion</h2>{stage5}{_concl_html(con["stages"][4]) if con and len(con["stages"]) > 4 else ""}{_polish_html(polish, "stage5")}</section>
+<section class="stage" id="s5"><h2><span class="n">5</span>Breathing: where it looked</h2>{stage5}{_concl_html(con["stages"][4]) if con and len(con["stages"]) > 4 else ""}{_polish_html(polish, "stage5")}</section>
+<section class="stage" id="s6"><h2><span class="n">6</span>Breathing: the wave, and every breath counted</h2>{stage6}{_concl_html(con["stages"][5]) if con and len(con["stages"]) > 5 else ""}{_polish_html(polish, "stage6")}</section>
+<section class="stage" id="s7"><h2><span class="n">7</span>Breathing: spectrum and rate over time</h2>{stage7}{_concl_html(con["stages"][6]) if con and len(con["stages"]) > 6 else ""}{_polish_html(polish, "stage7")}</section>
+<section class="stage" id="s8"><h2><span class="n">8</span>Breathing: the decision and the final number</h2>{stage8}{_concl_html(con["stages"][7]) if con and len(con["stages"]) > 7 else ""}{_polish_html(polish, "stage8")}</section>
 <section class="callout"><b>Read this honestly.</b> Breathing (stage 5) is measured from shoulder/chest motion; it has been validated on one adult
-webcam recording with known paced breathing (error 0.2/min) and on expert-counted children's videos, not yet on many adults. For heart rate: the ensemble models were trained on recorded sessions from public datasets (UBFC-rPPG, UBFC-Phys); if this recording is one of them its result is
+webcam recording with known paced breathing (error 0.3/min) and on expert-counted children's videos, not yet on many adults. For heart rate: the ensemble models were trained on recorded sessions from public datasets (UBFC-rPPG, UBFC-Phys); if this recording is one of them its result is
 optimistic. For a new person or camera the realistic error is the out-of-fold figure of about <b>3.9 BPM</b> (125 recorded sessions, 75 people; classical CHROM alone 11.35, old ML correction 6.69 on the same sessions).
 Without a reference device there is no error to report for a single recording. Live-webcam accuracy has not been validated.</section>
 <footer>Files: {dl or '&ndash;'}<br>Generated {time.strftime('%Y-%m-%d %H:%M')} by core/poc_site.py</footer></div>{LB_JS}</body></html>"""
@@ -273,8 +305,9 @@ def build_index() -> None:
 <div class="wrap"><div class="grid g4" style="margin:22px 0">
 <div class="card stat"><div class="v">{len(patients)}</div><div class="k">patients</div></div><div class="card stat"><div class="v">{n_runs}</div><div class="k">runs</div></div>
 <div class="card stat"><div class="v">{'building' if busy else 'ready'}</div><div class="k">status{' (auto-refreshing)' if busy else ''}</div></div></div>
-<div class="callout" style="margin-bottom:20px">Each run is a folder showing how the heart-rate number was produced: <b>1</b> video &rarr; frames &rarr; average red/green/blue, <b>2</b> CHROM and POS pulse waveforms,
-<b>3</b> Welch frequency spectrum, <b>4</b> the ensemble that picks the final rate. Heart rate only; recorded-video evidence (about 3.9 BPM error out-of-fold on 125 sessions), not a live-webcam validation.</div>
+<div class="callout" style="margin-bottom:20px">Each run is a folder showing how the numbers were produced. <b>Heart rate:</b> <b>1</b> video &rarr; frames &rarr; average red/green/blue, <b>2</b> CHROM and POS pulse waveforms,
+<b>3</b> Welch frequency spectrum, <b>4</b> the ensemble that picks the final rate (recorded-video evidence, about 3.9 BPM error out-of-fold on 125 sessions). <b>Breathing</b> (from shoulder and chest motion):
+<b>5</b> where it looked, <b>6</b> the breathing wave with every breath counted, <b>7</b> breathing spectrum and rate over time, <b>8</b> the decision (validated on one adult webcam recording with known paced breathing).</div>
 <div class="grid g2" id="list">{''.join(cards) or '<div class="card">No runs yet. Upload a video or run a live test in the dashboard.</div>'}</div>
 <footer>Updated {time.strftime('%Y-%m-%d %H:%M')}</footer></div>
 <script>function f(){{var q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('.patient').forEach(function(c){{c.style.display=c.dataset.name.indexOf(q)>=0?'':'none'}})}}</script></body></html>"""

@@ -1,4 +1,5 @@
 from flask import render_template, Response, jsonify, request, redirect
+from urllib.parse import quote
 from werkzeug.utils import secure_filename
 from functools import wraps
 import statistics as stats
@@ -247,8 +248,11 @@ def _poc_begin(source, live: bool) -> None:
         web.session.poc_submitted = False
         web.session.poc_video_path = None if live else str(source)
         from core import poc_jobs
+        web.session.poc_run_dir = None
         if live and poc_jobs.enabled():
             web.session.poc_recorder = poc_jobs.LiveTraceRecorder(web.session.patient_name or 'Unnamed')
+            web.session.poc_recorder.rr_engine = lambda: web.session.rr_motion      # checkpointed with the trace
+            web.session.poc_run_dir = web.session.poc_recorder.run_dir
             web.camera.record_roi_parts = True
             web.camera.capture_clean_frame = True
     except Exception:
@@ -276,7 +280,7 @@ def _poc_submit_upload() -> None:
     try:
         from core import poc_jobs
         stem = os.path.splitext(os.path.basename(web.session.poc_video_path))[0]
-        poc_jobs.submit_video(web.session.poc_video_path, web.session.patient_name or stem)
+        web.session.poc_run_dir = poc_jobs.submit_video(web.session.poc_video_path, web.session.patient_name or stem)
     except Exception:
         pass
 
@@ -327,6 +331,19 @@ def generate_frames(clean: bool = False, pulse: bool = False):
 
     while not web.session.stop_event.is_set():
         frame_bytes, roi_data, is_moving, motion_delta = web.camera.get_frame(annotate=not clean, pulse=pulse)
+
+        # ── No source (standby placeholder) ──────────────────────────
+        # Show the placeholder only. Running the DSP / motion engine on it re-fed the last real frame and
+        # overwrote the finished session's numbers before triage read them.
+        if frame_bytes is not None and getattr(web.camera, 'dummy_mode', False):
+            with web.session.processing_lock:
+                web.session.metrics['has_source'] = False
+                web.session.metrics['face_detected'] = False
+                web.session.metrics['face_box'] = None
+                web.session.metrics['is_live'] = False
+            yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+            time.sleep(0.2)
+            continue
 
         # ── Video file ended ─────────────────────────────────────────
         if frame_bytes is None:
@@ -398,6 +415,9 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                 warnings.append("Excessive motion — please stay still")
             if roi_data is not None and (lux < 50 or lux > 210):
                 warnings.append("Poor lighting — move to better light")
+            rs_live = web.session.live_resampler
+            if rs_live is not None and web.session.frame_count > 60 and 0 < rs_live.measured_fps < 10:
+                warnings.append(f"Camera running slowly ({rs_live.measured_fps:.0f} frames/s) — close other apps, add light")
 
             results = _run_dsp(roi_data, motion_delta, elapsed)
             _poc_record(roi_data, motion_delta)
@@ -1259,6 +1279,33 @@ def _extract_triage_summary(result_text, assessment):
     return f"{assessment.primary_diagnosis}. " + "; ".join(assessment.reasoning)
 
 
+@app.route('/poc/<path:sub>')
+def poc_file(sub):
+    """Serve the proof-of-concept folders (report.html and its pictures). Read-only, confined to poc/patients."""
+    from flask import send_from_directory, abort
+    from core import poc_jobs
+    root = str(poc_jobs.POC_ROOT.resolve())
+    full = os.path.abspath(os.path.join(root, sub))
+    if os.path.commonpath([full, root]) != root or not os.path.isfile(full):
+        abort(404)
+    return send_from_directory(root, sub)
+
+
+@app.route('/api/patients/<pid>/report')
+def patient_report(pid):
+    """Open the proof-of-concept report for one triage record (dashboard 'Report' button)."""
+    from core import poc_jobs
+    rel = poc_jobs.find_run(pid, request.args.get('name', ''), request.args.get('ts', ''), request.args.get('source', ''))
+    if rel and (poc_jobs.POC_ROOT / rel / 'report.html').is_file():
+        return redirect('/poc/' + '/'.join(quote(p) for p in rel.split('/')) + '/report.html')
+    msg = ('Its proof folder exists but the report is still being built — try again in a minute.' if rel else
+           'No proof-of-concept folder was found for this reading. Reports are made for live and uploaded runs started '
+           'from the dashboard with a patient name; records created another way (or before reports existed) have none.')
+    return Response(f'<!doctype html><meta charset="utf-8"><title>No report</title><body style="font-family:system-ui;'
+                    f'background:#fffaf4;color:#1c120c;padding:40px;max-width:640px"><h2>No report for this reading yet</h2>'
+                    f'<p>{msg}</p></body>', mimetype='text/html', status=404 if not rel else 202)
+
+
 @app.route('/api/triage_run', methods=['POST'])
 def triage_run_api():
     """
@@ -1389,6 +1436,11 @@ def triage_run_api():
     # at the same moment can never receive the same token. save_patient_record()
     # swallows DB errors and returns False; this does the same, so the response
     # still says plainly when the record was NOT persisted.
+    try:                                                    # link this record to its proof-of-concept folder (report button)
+        from core import poc_jobs
+        poc_jobs.link_record(patient_id, web.session.poc_run_dir)
+    except Exception:
+        pass
     try:
         db_saved = bool(save_new_patient(patient_record))
     except Exception as exc:

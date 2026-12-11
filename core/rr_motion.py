@@ -214,7 +214,11 @@ class LiveMotionRR:
              and vetoed when the WALL shows the same rhythm (camera artifact, not breathing).
     history holds one entry per fresh estimate with conf >= 30 (same gate the app already uses)."""
 
-    WIN_S, UPDATE_S, MIN_S = 30.0, 1.0, 20.0
+    # 20 s window, first reading after 10 s (was 30 / 20; Era 30): on the paced adult recording the dashboard gauge's
+    # error vs the breathing rate AT THAT MOMENT fell 3.04 -> 2.41 and it caught a 10->20 change 5 s sooner; on 109 adult
+    # MCD webcam videos left/right shoulder agreement was unchanged (69.6% vs 69.3%, chance 14%) - shorter windows add
+    # reading-to-reading jitter (median 0.33 -> 0.77/min), which recent()'s 8-reading median absorbs.
+    WIN_S, UPDATE_S, MIN_S = 20.0, 1.0, 10.0
     WORK_W = 480
     BODY = ("l_shoulder", "r_shoulder", "chest")
 
@@ -236,6 +240,7 @@ class LiveMotionRR:
         self.details = {}
         self.log = []          # (t, rr, conf, lr_diff, wall_veto) for EVERY estimate, shown or not (proof report)
         self.scale = 1.0       # frame -> working-resolution factor of the current tracker (region boxes are in work px)
+        self.anchors = []      # (t, x, y, w, h) of every (re-)anchor: each one restarts tracking (proof report, stage 8)
 
     def _moved(self, box):
         if self.anchor is None:
@@ -262,6 +267,7 @@ class LiveMotionRR:
                     self.tr = MotionTracker(bx, W, H)
                     self.t_anchor = t
                     self.scale = s
+                    self.anchors.append((float(t),) + tuple(float(v) for v in med))
         if self.tr is None:
             return None
         small = frame_bgr if s >= 1.0 else cv2.resize(frame_bgr, (int(round(Wf * s)), int(round(Hf * s))),
@@ -316,10 +322,15 @@ class LiveMotionRR:
         names = sorted(self.tr.reg)
         sy = self.tr.series("y")
         lg = np.array(self.log, float).reshape(-1, 5)
-        return dict(t=np.asarray(self.tr.t, float), names=np.array(names), Y=np.stack([sy[k][1] for k in names]),
+        Y = [np.asarray(sy[k][1], float) for k in names]
+        t = np.asarray(self.tr.t, float)
+        n = min([len(t)] + [len(y) for y in Y])      # the live thread may append a frame mid-export: trim to a common length
+        return dict(t=t[:n], names=np.array(names), Y=np.stack([y[:n] for y in Y]),
                     rects=np.array([self.tr.reg[k].rect for k in names], float), scale=float(self.scale),
+                    face_h=float(self.tr.face_h),
                     t_anchor=float(self.t_anchor), band=np.array(self.band, float), emph=float(self.emph),
                     log=lg, history=np.asarray(self.history, float),
+                    anchors=np.asarray(self.anchors, float).reshape(-1, 5),
                     session=float("nan") if self.summary() is None else self.summary(),
                     recent=float("nan") if self.recent() is None else self.recent())
 

@@ -437,7 +437,7 @@ body::before {
 @media (min-width: 880px) { .tq-grid { grid-template-columns: minmax(0, 1fr) minmax(340px, 0.9fr); grid-template-rows: minmax(0, 1fr); } }
 @media (max-width: 879px) { .tq-list { max-height: 60vh; } .tq-detail { max-height: none; } }
 .tq-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding: 8px; border-radius: 28px; background: var(--glass); box-shadow: var(--shadow-card); backdrop-filter: blur(18px); }
-.tq-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 10px 16px 10px 10px; border-radius: 20px; text-align: left; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; }
+.tq-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 14px; padding: 10px 16px 10px 10px; border-radius: 20px; text-align: left; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; }
 .tq-row:hover { background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .tq-row.on { background: var(--panel); box-shadow: 0 10px 26px -18px color-mix(in srgb, var(--brand) 60%, transparent); }
 .tq-row:focus-visible { box-shadow: var(--ring); }
@@ -450,6 +450,8 @@ body::before {
 .tq-row-dx { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tq-row-vitals { display: flex; gap: 10px; font-family: var(--font-bm-num), sans-serif; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tq-row-time { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tq-row-report { padding: 5px 12px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; transition: background .12s ease, color .12s ease; }
+.tq-row-report:hover, .tq-row-report:focus-visible { background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: var(--on-brand); }
 
 .tq-detail { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 24px; border-radius: 28px; background: var(--panel); box-shadow: var(--shadow-card); }
 .tq-detail-top { display: flex; align-items: center; gap: 18px; }
@@ -467,8 +469,10 @@ body::before {
 .tq-vital-v { font-family: var(--font-bm-num), sans-serif; font-size: 40px; font-weight: 600; line-height: 1; color: var(--pc); font-variant-numeric: tabular-nums; }
 .tq-vital-u { font-size: 11px; color: var(--ink-3); }
 .tq-summary { font-size: 15px; line-height: 1.6; color: var(--ink); max-width: 65ch; }
-.tq-foot { margin-top: auto; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
-@media (max-width: 640px) { .tq-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tq-row { grid-template-columns: auto minmax(0, 1fr) auto; } .tq-row-time { display: none; } }
+.tq-foot { margin-top: auto; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tq-report-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: 999px; background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: var(--on-brand); font-size: 13px; font-weight: 600; text-decoration: none; box-shadow: 0 4px 14px rgba(242, 106, 27, .28); transition: transform .12s ease, box-shadow .12s ease; }
+.tq-report-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(242, 106, 27, .38); }
+@media (max-width: 640px) { .tq-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tq-row { grid-template-columns: auto minmax(0, 1fr) auto auto; } .tq-row-time { display: none; } }
 
 /* crew pipeline */
 .cr-run { padding: 11px 22px; border-radius: 999px; font-size: 14px; font-weight: 650; color: var(--on-brand); background: var(--brand); cursor: pointer; margin-left: auto;

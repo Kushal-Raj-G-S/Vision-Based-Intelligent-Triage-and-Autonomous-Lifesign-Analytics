@@ -63,6 +63,20 @@ interface Metrics {
 }
 
 const BACKEND_URL = "http://127.0.0.1:5002";
+// Proof-of-concept report for one reading (backend finds its poc/patients/<name>/<run>/report.html).
+const reportHref = (p: { id: string; name?: string; timestamp?: string; video_path?: string }) =>
+  `${BACKEND_URL}/api/patients/${encodeURIComponent(p.id)}/report?name=${encodeURIComponent(p.name || '')}` +
+  `&ts=${encodeURIComponent(p.timestamp || '')}&source=${p.video_path === 'live' ? 'live' : 'upload'}`;
+// Open a reading's report in its own pop-up window (falls back to a new tab where pop-ups are not allowed).
+const openReport = (e: { preventDefault: () => void; stopPropagation: () => void }, href: string) => {
+  e.preventDefault(); e.stopPropagation();
+  const w = Math.min(1280, Math.round(window.screen.availWidth * 0.85));
+  const h = Math.min(960, Math.round(window.screen.availHeight * 0.9));
+  const left = Math.round((window.screen.availWidth - w) / 2), top = Math.round((window.screen.availHeight - h) / 2);
+  const win = window.open(href, 'vital-report', `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+  if (!win) window.open(href, '_blank', 'noopener');
+  else win.focus();
+};
 
 // Live acquisition window before auto-triage fires. Was 30s — too short for
 // respiratory rate, which needs a 60s buffer just to attempt its first
@@ -141,10 +155,20 @@ export default function Home() {
 
   // File upload state
   const [uploadMessage, setUploadMessage] = useState<{ text: string; type: 'success' | 'error' | '' }>({ text: '', type: '' });
+  // Status messages sit over the video, so they clear themselves (errors stay longer).
+  useEffect(() => {
+    if (!uploadMessage.text) return;
+    const t = setTimeout(() => setUploadMessage({ text: '', type: '' }), uploadMessage.type === 'error' ? 10000 : 5000);
+    return () => clearTimeout(t);
+  }, [uploadMessage]);
   // Video feed reconnection key — incrementing forces img src reload
   const [videoFeedKey, setVideoFeedKey] = useState<number>(0);
   // Live session timer and auto-report — see SESSION_WINDOW_SEC for why 90s
   const [sessionTimer, setSessionTimer] = useState<number>(SESSION_WINDOW_SEC);
+  // True once THIS page has seen a live camera / playing video. Guards against a reload re-showing, or re-triaging,
+  // a session the backend finished earlier.
+  const sawSourceRef = useRef(false);
+  if (metrics.has_source) sawSourceRef.current = true;
   const [sessionReport, setSessionReport] = useState<any>(null);
   const [reportLoading, setReportLoading] = useState<boolean>(false);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -322,7 +346,7 @@ export default function Home() {
   // signal, so trigger on that instead of leaving it purely manual.
   useEffect(() => {
     if (metrics.status === 'VIDEO_ENDED' && !metrics.is_live) {
-      if (!videoTriageFetchedRef.current) {
+      if (!videoTriageFetchedRef.current && sawSourceRef.current) {
         videoTriageFetchedRef.current = true;
         // Same synchronous-flip reasoning as the live countdown above --
         // disable the manual Kickoff button immediately, not after the
@@ -557,7 +581,7 @@ export default function Home() {
       });
       const data = await res.json();
       if (data.success) {
-        setUploadMessage({ text: `Playing ${selectedUploadedVideo} -- full video runs through to the end, then Kickoff Triage picks up the final result.`, type: 'success' });
+        setUploadMessage({ text: `Playing ${selectedUploadedVideo}. Triage runs automatically when it ends.`, type: 'success' });
         // Force video feed img to reconnect (backend reset kills old MJPEG stream)
         setTimeout(() => setVideoFeedKey(k => k + 1), 400);
       } else {
@@ -601,7 +625,7 @@ export default function Home() {
           await fetchUploadedVideos();
           setDeviceMode('upload');
           setSelectedUploadedVideo(data.filename || '');
-          setUploadMessage({ text: `Saved: ${data.filename}. Select it under Optical Device -> Uploaded Video, then press Play.`, type: 'success' });
+          setUploadMessage({ text: `Saved: ${data.filename}. It is selected under Recorded video; press Load video.`, type: 'success' });
         } else {
           setUploadMessage({ text: `Media loaded: ${data.message}`, type: 'success' });
         }
@@ -744,6 +768,14 @@ export default function Home() {
     }
   };
 
+  // A freshly opened page has no session of its own, but the backend still holds the last one's numbers; showing
+  // them under "No patient on monitor" (with alarms) is misleading. Once this page has seen a source, keep them.
+  const sessionMetrics: Metrics = metrics;
+  const shownMetrics: Metrics = (!sawSourceRef.current && metrics.has_source === false)
+    ? { ...metrics, bpm: 0, rr: 0, hrv: 0, stress_index: 0, sqi: 0, snr_db: 0, confidence: 0, rr_confidence: 0,
+        classification: '', rr_classification: '', ppg_signal: [], warnings: [], status: 'WAITING', calibration_done: false }
+    : metrics;
+
   return (
     <div className="vital-app flex-1 font-sans min-h-screen antialiased transition-colors duration-200">
       
@@ -817,7 +849,7 @@ export default function Home() {
 
 
         {/* VIEW 1: LIVE VITAL MONITOR — optical bedside monitor, one screen, no page scroll */}
-        {activeTab === 'monitor' && (() => {
+        {activeTab === 'monitor' && ((metrics: typeof sessionMetrics) => {
           const alarms = deriveAlarms({
             bpm: metrics.bpm, hrClass: metrics.classification, rr: metrics.rr, rrClass: metrics.rr_classification,
             stress: metrics.stress_index, warnings: metrics.warnings || [], faceDetected: metrics.face_detected, hasSource: metrics.has_source,
@@ -953,7 +985,7 @@ export default function Home() {
                   tag="RR" unit="breaths/min" color={PARAM.rr}
                   value={metrics.rr > 0 ? Number(metrics.rr).toFixed(0) : '–?–'} hasValue={metrics.rr > 0}
                   hi={LIMITS.RR_HI} lo={12}
-                  status={metrics.rr > 0 ? (rrC === 'NORMAL' ? 'Normal' : rrC === 'TACHYPNEA' ? 'Tachypnoea' : rrC === 'BRADYPNEA' ? 'Low rate' : rrC.toLowerCase()) : 'Needs ~30 s of signal'}
+                  status={metrics.rr > 0 ? (rrC === 'NORMAL' ? 'Normal' : rrC === 'TACHYPNEA' ? 'Tachypnoea' : rrC === 'BRADYPNEA' ? 'Low rate' : rrC.toLowerCase()) : 'Needs ~15 s of signal'}
                   conf={metrics.rr > 0 ? Number(metrics.rr_confidence) || 0 : null}
                   foot={metrics.rr > 0 ? `${Number(metrics.rr).toFixed(1)}` : undefined}
                   breatheSec={metrics.rr > 0 ? 60 / metrics.rr : undefined}
@@ -1071,7 +1103,7 @@ export default function Home() {
             )}
           </div>
           );
-        })()}
+        })(shownMetrics)}
 
         {/* VIEW 2: TRIAGE DISPATCH — acuity-sorted list + selected patient, one screen */}
         {activeTab === 'queue' && (() => {
@@ -1105,9 +1137,10 @@ export default function Home() {
             <div className="tq-grid">
               <div className="tq-list custom-scroll" role="listbox" aria-label="Patients">
                 {triageQueue.map((p) => (
-                  <button
-                    key={p.id} role="option" aria-selected={sel?.id === p.id}
+                  <div
+                    key={p.id} role="option" aria-selected={sel?.id === p.id} tabIndex={0}
                     onClick={() => setExpandedPatientId(p.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedPatientId(p.id); } }}
                     className={`tq-row ${sel?.id === p.id ? 'on' : ''}`}
                   >
                     <span className={`tq-orb esi-${p.esi_level}`}>{p.esi_level}</span>
@@ -1120,7 +1153,9 @@ export default function Home() {
                       <span style={{ color: 'var(--sig-rr)' }}>{p.respiration != null ? Number(p.respiration).toFixed(0) : '–'}</span>
                     </span>
                     <span className="tq-row-time">{(p.timestamp || '').slice(11, 16)}</span>
-                  </button>
+                    <a className="tq-row-report" href={reportHref(p)} target="_blank" rel="noopener noreferrer"
+                       title="Open the proof-of-concept report for this reading" onClick={(e) => openReport(e, reportHref(p))}>Report</a>
+                  </div>
                 ))}
               </div>
 
@@ -1151,7 +1186,7 @@ export default function Home() {
                     ))}
                   </div>
                   <p className="tq-summary">{sel.triage_summary}</p>
-                  <div className="tq-foot">Record {sel.id} · {sel.video_path}</div>
+                  <div className="tq-foot"><span>Record {sel.id} · {sel.video_path}</span><a className="tq-report-btn" target="_blank" rel="noopener noreferrer" title="Open the proof-of-concept report for this reading" href={reportHref(sel)} onClick={(e) => openReport(e, reportHref(sel))}>Report</a></div>
                 </article>
               )}
             </div>
@@ -1249,7 +1284,7 @@ export default function Home() {
                         <span className="text-zinc-500">Compiled</span>
                       </div>
                       <div className="whitespace-pre-wrap font-mono leading-relaxed">
-                        {`Diagnosis pathology:\n- Recommended index: ESI Level ${lastTriageResult.esi_level}\n- Clinical focus: ${lastTriageResult.primary_diagnosis}\n- Compensated shock: ${lastTriageResult.is_shock ? "Shock criteria satisfied" : "Stable / no shock"}\n\nESI correlation logic:\n- Cross-correlation analysis: HR (${metrics.bpm}) × RR (${metrics.rr})\n- Clinical documentation resolved.\n\nRaw decision trace:\n${lastTriageResult.agent_output.substring(0, 1500)}...`}
+                        {`Diagnosis pathology:\n- Recommended index: ESI Level ${lastTriageResult.esi_level}\n- Clinical focus: ${lastTriageResult.primary_diagnosis}\n- Compensated shock: ${lastTriageResult.is_shock ? "Shock criteria satisfied" : "Stable / no shock"}\n\nESI correlation logic:\n- Cross-correlation analysis: HR (${metrics.bpm}) × RR (${metrics.rr})\n- Clinical documentation resolved.\n\nAI narrative (explains the result; every number above comes from the clinical engine):\n${lastTriageResult.triage_summary}`}
                       </div>
                     </div>
                   )}
