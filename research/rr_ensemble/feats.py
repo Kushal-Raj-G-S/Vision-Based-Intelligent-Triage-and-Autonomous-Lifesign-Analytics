@@ -17,8 +17,10 @@ def uni(t, A):
 def spec(U, win=None):
     w = np.hanning(U.shape[1]); X = np.abs(np.fft.rfft((U - U.mean(1, keepdims=True))*w, 4096, axis=1))**2
     f = np.fft.rfftfreq(4096, 1/HZ); return np.stack([np.interp(F, f, x) for x in X])
-def video(path):
-    z = np.load(path); t = z["t"]; Y, X, I = z["Y"], z["X"], z["I"]; I = I - I.mean(1, keepdims=True)
+CLIPS = {"full": (0, 1), "a": (0, .6), "b": (.2, .8), "c": (.4, 1)}
+def video(path, clip="full"):
+    z = np.load(path); t = z["t"]; a, b = CLIPS[clip]; m = (t >= t[0]+a*(t[-1]-t[0])) & (t <= t[0]+b*(t[-1]-t[0])); t = t[m]
+    Y, X, I = z["Y"][:, m], z["X"][:, m], z["I"][:, m]; I = I - I.mean(1, keepdims=True)
     # shipped configuration, through the shipped functions
     ch = {}
     for ax, A in (("y", Y), ("x", X), ("i", I)):
@@ -42,7 +44,14 @@ def video(path):
         q = v[blk]/(np.median(np.abs(v[blk]))+1e-9); q = np.clip(q, -20, 20); u, s, vt = np.linalg.svd(q, full_matrices=False)
         for k in range(2): out["pc"].append((spec(vt[k:k+1])[0].astype(np.float32), float(s[k]**2/(s**2).sum()), vt[k].astype(np.float32)))
     out["dur"] = float(t[-1]-t[0]); return Path(path).name.replace("_g4.npz", ""), out
-if __name__ == "__main__":
-    src = Path(sys.argv[1]); dst = sys.argv[2]
-    with Pool(6) as p: r = dict(p.imap_unordered(video, [str(x) for x in sorted(src.glob("*_g4.npz"))], chunksize=4))
-    pickle.dump(r, open(dst, "wb")); print(len(r), "videos ->", dst)
+def tab(a):
+    """candidate table of one clip (small; the raw spectra are not kept)"""
+    path, clip, age = a; sys.path.insert(0, str(Path(__file__).parent)); import a5
+    n, v = video(path, clip); c, x = a5.table(v, age); return n, clip, c.astype(np.float32), x.astype(np.float32), float(v["ship"]), float(v["best"]), np.array(v["top"])
+def tables(src, dst, workers=6):
+    import pandas as pd
+    t = pd.read_stata(R/"dataset/rr_video/peds_bd/Data Respiratory Rate Counting from Video Recording.dta", columns=["filename", "age"]); AG = dict(zip(t.filename.astype(str), t.age.astype(float)))   # no truth column is read
+    J = [(str(p), c, AG[p.name.replace("_g4.npz", "")]) for p in sorted(Path(src).glob("*_g4.npz")) for c in CLIPS]
+    with Pool(workers) as p: r = p.map(tab, J, chunksize=8)
+    pickle.dump(r, open(dst, "wb")); print(len(r), "clip tables ->", dst)
+if __name__ == "__main__": tables(sys.argv[1], sys.argv[2], int(sys.argv[3]))
