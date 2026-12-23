@@ -54,6 +54,7 @@ ESI_LEVELS = {
 HR_TACHY = 100.0     # bpm — tachycardia threshold
 HR_BRADY = 50.0      # bpm — clinically significant bradycardia
 RR_TACHY = 20.0      # breaths/min — tachypnea threshold
+RR_VERY_LOW = 8.0    # breaths/min — at or below: never called normal, always reviewed (NEWS2 red band). ESI/priority unchanged.
 STRESS_CRITICAL = 150.0   # Baevsky Stress Index
 STRESS_ELEVATED = 80.0
 HRV_LOW = 20.0             # ms RMSSD — below this = reduced autonomic reserve
@@ -347,6 +348,12 @@ def assess(
     else:
         confidence = "HIGH"
         needs_manual_review = False
+
+    if not is_child and 0 < rr <= RR_VERY_LOW and rr_confidence >= RR_CONFIDENCE_LOW:
+        needs_manual_review = True
+        if primary_diagnosis == "Vitals within normal physiological range":
+            primary_diagnosis = "Low respiratory rate — check breathing now"
+        reasoning.append(f"Respiratory rate {rr:.0f} br/min is very low (<={RR_VERY_LOW:.0f}). Count breaths by hand now.")
 
     # A Compensated Shock flag is the single highest-stakes output this
     # system produces. It should never be presented as a settled result

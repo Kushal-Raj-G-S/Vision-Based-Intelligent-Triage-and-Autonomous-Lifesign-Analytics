@@ -1006,7 +1006,7 @@ export default function Home() {
                     value={metrics.stress_index > 0 ? Number(metrics.stress_index).toFixed(0) : '–?–'} hasValue={metrics.stress_index > 0}
                     hi={LIMITS.STRESS_HI} lo={null}
                     status={metrics.stress_index > LIMITS.STRESS_HI ? 'Critical' : metrics.stress_index > LIMITS.STRESS_ELEV ? 'Elevated' : metrics.stress_index > 0 ? 'Optimal' : 'Waiting'}
-                    foot={Number(metrics.hrv) > 0 ? `HRV ${Number(metrics.hrv).toFixed(0)} ms` : undefined}
+                    foot={Number(metrics.hrv) > 0 ? (Number(metrics.hrv) >= 99 ? 'HRV not reliable' : `HRV ${Number(metrics.hrv).toFixed(0)} ms`) : undefined}
                   />
                   <ParamBlock
                     tag="SQI" unit="signal quality %" color={PARAM.sqi} size="lg"
@@ -1184,7 +1184,7 @@ export default function Home() {
                     {[
                       { k: 'HR', u: 'bpm', v: sel.heart_rate, d: 0, c: 'var(--sig-hr)' },
                       { k: 'RR', u: 'br/min', v: sel.respiration, d: 1, c: 'var(--sig-rr)' },
-                      { k: 'HRV', u: 'ms', v: sel.hrv, d: 0, c: 'var(--sig-sqi)' },
+                      { k: 'HRV', u: 'ms', v: Number(sel.hrv) >= 99 ? null : sel.hrv, d: 0, c: 'var(--sig-sqi)' },
                       { k: 'Stress', u: 'index', v: sel.stress_index, d: 0, c: 'var(--sig-stress)' },
                     ].map(x => (
                       <div key={x.k} className="tq-vital" style={{ ['--pc' as string]: x.c }}>
