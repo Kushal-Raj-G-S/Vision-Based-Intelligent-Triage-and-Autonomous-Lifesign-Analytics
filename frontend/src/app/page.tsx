@@ -702,15 +702,15 @@ export default function Home() {
   };
 
   const handleClearQueue = async () => {
-    if (!confirm("Are you sure you want to clear the entire triage queue?")) return;
+    if (!confirm("Permanently delete EVERY patient record in the database? This cannot be undone.")) return;
     try {
       const res = await fetch(`${BACKEND_URL}/api/triage_queue`, { method: 'DELETE' });
       if (res.ok) {
         fetchQueue();
         setLastTriageResult(null);
-      }
-    } catch (e) {
-      console.error(e);
+      } else alert('The queue was NOT cleared: the server refused the request.');
+    } catch {
+      alert('The queue was NOT cleared: the server could not be reached.');
     }
   };
 
@@ -862,6 +862,7 @@ export default function Home() {
             bpm: metrics.bpm, hrClass: metrics.classification, rr: metrics.rr, rrClass: metrics.rr_classification,
             stress: metrics.stress_index, warnings: metrics.warnings || [], faceDetected: metrics.face_detected, hasSource: metrics.has_source,
           });
+          if (!backendOnline) alarms.unshift({ level: 'inop', text: 'SERVER OFFLINE - NOT MONITORING' });
           const hrC = (metrics.classification || '').toUpperCase();
           const rrC = (metrics.rr_classification || '').toUpperCase();
           return (

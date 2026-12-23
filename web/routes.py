@@ -360,7 +360,7 @@ def generate_frames(clean: bool = False, pulse: bool = False):
         if frame_bytes is None and web.session.is_live_camera:
             with web.session.processing_lock:
                 web.session.metrics.update(_BLANK, status='CAMERA_LOST', is_live=False, face_detected=False, has_source=False,
-                                           warnings=['Camera lost — check the cable, then press Start again'])
+                                           warnings=['Camera lost — check cable, press Start'])
                 web.session.is_live_camera = False
                 web.camera.release_video()
             _poc_finish_live()
@@ -381,8 +381,11 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                 if mot_vals is not None and mot_vals[3] is not None:
                     final['final_rr_rppg'] = final.get('final_rr')
                     final['final_rr'] = round(mot_vals[3], 1)
+                _child_chest_rr(final)
                 web.session.metrics.update(final)
-                if mot_vals is not None and mot_vals[3] is not None:
+                if 'rr_judge' in final:
+                    web.session.metrics.update(rr=final['final_rr'], rr_confidence=round(100 * final['rr_judge']))
+                elif mot_vals is not None and mot_vals[3] is not None:
                     web.session.metrics['rr'] = round(mot_vals[3], 1)
                     web.session.metrics['rr_classification'] = _classify_respiratory_rate(mot_vals[3])
                 web.session.metrics['status']       = 'VIDEO_ENDED'
@@ -616,7 +619,7 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                     web.session.live_fps = (n_live - 1) / (now_s - t_first)      # whole session: triage reads this
                     if (len(t_frames) - 1) / 5.0 < MIN_LIVE_FPS and web.session.metrics.get('status') != 'NO_FACE':
                         web.session.metrics.update(_BLANK, status='TOO_SLOW', warnings=[
-                            f'Camera too slow for a heart rate ({(len(t_frames) - 1) / 5.0:.0f} frames/s) — close other apps, plug in the charger'])
+                            f'Camera too slow ({(len(t_frames) - 1) / 5.0:.0f}/s): heart rate hidden'])
 
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         # A live camera read already blocks until the next frame, so the extra 20 ms only lowers the real frame rate.
@@ -791,6 +794,20 @@ def allowed_file(filename):
 
 def _is_image_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in web.IMAGE_EXTENSIONS
+
+
+def _child_chest_rr(final) -> None:
+    """VITAL_RR_JUDGE=1 only: uploaded chest video of a child under five in which the face engine found no breathing."""
+    from core import rr_judge
+    age, src = web.session.patient_age, web.session.poc_video_path
+    if not rr_judge.enabled() or age is None or age >= 5 or final.get('final_rr') or not src:
+        return
+    try:
+        r = rr_judge.estimate_video(src, 12 * float(age))
+        if r is not None:
+            final['final_rr'], final['rr_judge'] = round(r[0], 1), round(r[1], 2)
+    except Exception as exc:                                       # noqa: BLE001  an extra, never a reason to fail a session
+        print(f"[RR-JUDGE] skipped: {exc}")
 
 
 def _video_opens(path) -> bool:

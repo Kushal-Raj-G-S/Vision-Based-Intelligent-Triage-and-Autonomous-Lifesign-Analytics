@@ -15,3 +15,12 @@
 | 11 | Anyone on the LAN could wipe the queue / read patients | tests/test_access.py: 6 of 10 failed before, 0 after | fixed | verified |
 | 12 | Stale HR stayed on screen after the face left | tests/test_stale_vitals.py: 5 of 6 failed before, 0 after | fixed | verified |
 | 13 | RR 6/min was triaged "normal", no review | tests/test_clinical_low_rr.py failed before, passes after | fixed (review + wording; ESI unchanged) | verified |
+| 14 | Breathing judge 3.22 -> 2.31 on 77 unseen children | research/rr_ensemble/final_test.py, FINAL_B.json; model committed before tracking the test videos | -0.92 [-1.82, -0.26] | verified |
+| 15 | HR candidate does not beat the shipped ensemble | research/hr_campaign/final_test.py, FINAL_A.json | +0.03 test; -0.13 [-0.40, +0.11] pooled | verified (no improvement) |
+| 16 | A better face tracker does not help HR | hr_select.py with HR_KEY=mp | 5.16 vs 4.91 dev | verified |
+| 17 | HR collapses below 6 fps | scripts/hr_fps_sim.py, 29 paired sessions | 2.17 / 3.04 / 4.27 / 5.86 / 16.34 at 10/8/6/5/3 fps | verified (simulation, in-sample models) |
+| 18 | Minimised window throttles the app loop | profile loop, minimised, flag 0 vs 1, twice | 54-58 fps both | REFUTED (corrects #9's implication, see #10) |
+| 19 | API not reachable from the network | real server: 192.168.0.100:5002 refused, bound to 127.0.0.1 | refused | verified |
+| 20 | Backend killed mid-session: vitals leave the screen | browser: HR 89 -> blank + SERVER OFFLINE within 5 s | | verified |
+| 21 | Engine outputs unchanged | git diff main -- core/rppg.py core/hr_ensemble.py core/rr_motion.py core/camera.py is empty; synthetic 0.29/0.53/4.44; ensemble parity PASS; motion PASS | | verified |
+| 22 | Frame cost not regressed | profile_live_loop.py | 18.1 ms (was about 20) | verified |

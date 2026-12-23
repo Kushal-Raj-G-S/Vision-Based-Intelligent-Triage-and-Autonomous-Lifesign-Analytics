@@ -116,3 +116,32 @@ def estimate(t, names, Y, X, I, age_months):
     agree = np.mean([[max((q for q, r in zip(P[c], tabs[c][0]) if abs(r - k) < 3), default=0.0) for k in cand] for c in ("a", "b", "c")], 0)
     s = P["full"] + agree
     return float(cand[np.argmax(s)]), float(s.max() / 2)
+
+
+def estimate_video(path, age_months):
+    """Chest video file -> (breaths per minute, score) or None. Same tile tracking the model was trained on (4x4 tiles, 480 px wide)."""
+    import cv2
+    cap = cv2.VideoCapture(str(path))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    ok, fr = cap.read()
+    if not ok:
+        return None
+    W, H = 480, int(round(fr.shape[0] * 480 / fr.shape[1]))
+    rects = M.grid_regions((int(.08 * W), int(.08 * H), int(.92 * W), int(.92 * H)), 4, 4)
+    tr, i = M.MotionTracker((0, 0, W, H), W, H, rects=rects, scale_px=H), 0
+    while ok:
+        tr.update(cv2.cvtColor(cv2.resize(fr, (W, H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY), i / fps)
+        i += 1
+        ok, fr = cap.read()
+    cap.release()
+    if i / fps < 20:
+        return None                                  # trained on ~60 s clips; too short to split into parts
+    s = {a: tr.series(a) for a in "yxi"}
+    names = sorted(s["y"])
+    A = {a: np.stack([s[a][k][1] for k in names]) for a in "yxi"}
+    return estimate(s["y"][names[0]][0], names, A["y"], A["x"], A["i"], age_months)
+
+
+if __name__ == "__main__":
+    import sys
+    print("breaths/min %.1f  score %.2f" % estimate_video(sys.argv[1], float(sys.argv[2])))
