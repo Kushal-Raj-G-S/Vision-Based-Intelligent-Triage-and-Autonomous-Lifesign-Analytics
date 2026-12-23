@@ -283,6 +283,7 @@ class SessionState:
         self.live_resampler = None
         self.last_dsp = None
         self.rr_motion = None
+        self.live_fps = None            # average frame rate of this live session (None = file or not known yet)
         self.patient_age = None
         self.poc_recorder = None
         self.poc_video_path = None

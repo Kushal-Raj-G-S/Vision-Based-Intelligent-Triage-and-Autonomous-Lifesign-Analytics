@@ -24,6 +24,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from core.full_speed import keep_full_speed  # noqa: E402
+keep_full_speed()
 
 CACHE = Path(__file__).resolve().parent.parent / "dataset" / "cache" / "roi"
 OUT = Path(__file__).resolve().parent.parent / "dataset" / "cache" / "fps_sim"

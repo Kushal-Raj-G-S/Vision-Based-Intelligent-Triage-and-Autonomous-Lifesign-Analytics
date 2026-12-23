@@ -12,6 +12,8 @@ import re
 import threading
 
 # Import the web package which holds our shared state and configurations
+from collections import deque
+
 import web
 from core.camera import find_available_cameras
 from web.neon_db import (init_db, save_patient_record, get_all_patients, clear_all_patients,
@@ -324,6 +326,7 @@ def _ensemble_bpm(min_selector: int = 10):
     return est['bpm']
 
 
+MIN_LIVE_FPS = 6.0           # below this no heart rate is shown: simulated error ~2 BPM at 10 fps, ~6 at 5, ~16 at 3 (scripts/hr_fps_sim.py)
 FACE_LOST_S = 5.0            # after this long without a face the display goes blank: an old reading must never look current
 _BLANK = {'bpm': 0, 'bpm_instant': 0, 'confidence': 0, 'sqi': 0, 'snr_db': 0, 'ohi': 0, 'stability': 0, 'rr': 0, 'rr_instant': 0,
           'rr_confidence': 0, 'hrv': 0, 'stress_index': 0, 'classification': 'UNKNOWN', 'rr_classification': '--', 'ppg_signal': []}
@@ -333,6 +336,8 @@ def generate_frames(clean: bool = False, pulse: bool = False):
     """MJPEG generator. Runs for the lifetime of the /video_feed request.
     clean=True streams frames without the debug face/ROI rectangles (kiosk)."""
     calibration_done = False
+    t_frames = deque(maxlen=400)      # arrival times of live frames, for the real frame rate
+    t_first, n_live = None, 0
     t_face = None                    # when a face was last seen (seconds; wall clock live, video time for a file)
 
     while not web.session.stop_event.is_set():
@@ -601,6 +606,17 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                 t_face = now_s
             elif now_s - t_face > FACE_LOST_S:
                 web.session.metrics.update(_BLANK, status='NO_FACE', face_detected=False)
+            if web.session.is_live_camera:
+                t_frames.append(now_s)
+                while now_s - t_frames[0] > 5.0:
+                    t_frames.popleft()
+                t_first = now_s if t_first is None else t_first
+                n_live += 1
+                if now_s - t_first > 5.0:
+                    web.session.live_fps = (n_live - 1) / (now_s - t_first)      # whole session: triage reads this
+                    if (len(t_frames) - 1) / 5.0 < MIN_LIVE_FPS and web.session.metrics.get('status') != 'NO_FACE':
+                        web.session.metrics.update(_BLANK, status='TOO_SLOW', warnings=[
+                            f'Camera too slow for a heart rate ({(len(t_frames) - 1) / 5.0:.0f} frames/s) — close other apps, plug in the charger'])
 
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         # A live camera read already blocks until the next frame, so the extra 20 ms only lowers the real frame rate.
@@ -740,6 +756,7 @@ def _reset(source, live):
         web.session.bpm_history    = []
         web.session.corrected_bpm_history = []
         web.session.last_valid_hrv    = 0.0
+        web.session.live_fps          = None
         web.session.last_valid_stress = 0.0
         web.session.metrics.update({
             'bpm': 0, 'status': 'WAITING', 'classification': 'UNKNOWN',

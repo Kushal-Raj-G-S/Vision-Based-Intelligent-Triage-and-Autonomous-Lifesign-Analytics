@@ -914,6 +914,7 @@ export default function Home() {
                       DISCONNECTED: 'Disconnected',
                       IMAGE_READY: 'Still image',
                       CAMERA_LOST: 'Camera lost',
+                      TOO_SLOW: 'Camera too slow',
                     } as Record<string, string>)[metrics.status] ?? metrics.status}</span>
                     {metrics.face_detected && <span className="ok">Face locked</span>}
                     {metrics.is_live && <span className="rec">Recording</span>}

@@ -8,7 +8,7 @@ load_dotenv()
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from core.full_speed import keep_full_speed
-keep_full_speed()          # a minimised window must not slow the camera loop down
+keep_full_speed()          # opt out of Windows background throttling (see core/full_speed.py)
 
 from web import app
 

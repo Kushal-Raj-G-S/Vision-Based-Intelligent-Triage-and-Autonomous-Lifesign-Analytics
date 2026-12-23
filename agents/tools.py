@@ -123,6 +123,11 @@ def get_vitals_dict(video_path: str) -> dict:
             session_rr = _median_iqr_filtered(rr_history) if len(rr_history) >= 3 else None
             final_rr = session_rr if session_rr is not None else metrics.get('rr', 0)
 
+            sqi = metrics.get('sqi', metrics.get('confidence', 0))
+            live_fps = getattr(web.session, 'live_fps', None)
+            if live_fps is not None and live_fps < 6.0:        # heart rate is not trustworthy this slow: force a manual check
+                sqi = min(sqi, 10.0)
+
             return {
                 'success': True,
                 'bpm': round(final_bpm, 1),
@@ -132,7 +137,8 @@ def get_vitals_dict(video_path: str) -> dict:
                 'bpm_selector': round(ens_est['selector'], 1) if ens_est and ens_est['selector'] is not None else None,
                 'bpm_tracker': round(ens_est['tracker'], 1) if ens_est and ens_est['tracker'] is not None else None,
                 'confidence': metrics.get('confidence', 0),
-                'sqi': metrics.get('sqi', metrics.get('confidence', 0)),
+                'sqi': sqi,
+                'live_fps': live_fps,
                 'stability': metrics.get('stability', 0),
                 'rr': round(final_rr, 1) if final_rr else 0,
                 'rr_instantaneous': metrics.get('rr', 0),

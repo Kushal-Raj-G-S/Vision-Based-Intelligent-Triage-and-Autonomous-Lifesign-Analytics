@@ -1,8 +1,9 @@
 """Keep the measuring process at full speed on Windows.
 
-Windows 11 moves programs whose window is minimised or hidden into "efficiency mode" (EcoQoS). In the laptop's Silent power plan that made
-this process ~11x slower (measured 2026-12-23), which starves the camera loop: at the expo it ran at ~3 frames/s. This asks Windows to
-exempt THIS process only; no system setting is changed. VITAL_FULL_SPEED=0 turns it off."""
+Windows 11 can move background programs into "efficiency mode" (EcoQoS). On this laptop in the Silent power plan a background Python job ran
+~11x slower until it opted out (2026-12-23). A minimised app window did NOT show the slowdown when tested (58 frames/s either way), so this is
+a precaution, not a proven fix for the 3 frames/s seen at the expo. Exempts THIS process only; changes no system setting.
+VITAL_FULL_SPEED=0 turns it off."""
 import ctypes
 import os
 import sys
