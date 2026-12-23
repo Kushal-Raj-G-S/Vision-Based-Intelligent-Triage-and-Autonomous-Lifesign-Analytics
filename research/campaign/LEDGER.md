@@ -24,3 +24,5 @@
 | 20 | Backend killed mid-session: vitals leave the screen | browser: HR 89 -> blank + SERVER OFFLINE within 5 s | | verified |
 | 21 | Engine outputs unchanged | git diff main -- core/rppg.py core/hr_ensemble.py core/rr_motion.py core/camera.py is empty; synthetic 0.29/0.53/4.44; ensemble parity PASS; motion PASS | | verified |
 | 22 | Frame cost not regressed | profile_live_loop.py | 18.1 ms (was about 20) | verified |
+| 23 | Calibration cannot lower HR error | research/hr_campaign/calib.py | offset +0.01, linear +0.02, isotonic +0.58 MAE | verified |
+| 24 | GPU-retrained whole-face tracker does not beat the shipped HR overall | tracker2.py + eval_round2.py | 3.97 vs 3.75, +0.22 [-0.29, +0.84] | verified (no improvement) |

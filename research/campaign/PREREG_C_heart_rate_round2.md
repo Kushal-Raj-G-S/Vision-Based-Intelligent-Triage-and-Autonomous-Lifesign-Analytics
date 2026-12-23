@@ -11,3 +11,7 @@ C1 result: no calibration helps (offset +0.01, linear +0.02, isotonic +0.58 MAE 
  C2b: as C2 but fine-tuned on three views of each training face (whole-face Haar grid, whole-face landmark grid, the app's 3-patch spectra);
    scored on the mean posterior of the two views the app can compute (Haar grid, 3-patch).
  C3 uses C2b if its MAE is lower than C2's, else C2. Seeds: 3, averaged. Runs on the GPU (user request).
+
+## Result (2026-12-23, GPU run, 125 sessions, 8 folds by person, 3 seeds)
+C2 4.58, C2b 4.54, C3 3.97 vs shipped 3.75 (C3 +0.22 [-0.29, +0.84]). Rule not met: NOT shipped. Subset numbers (eval_round2.py) are
+secondary and were not the decision metric.
