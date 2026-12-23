@@ -2,7 +2,7 @@
 Static HTML pages for the proof-of-concept folders (stdlib only, light enough for the app to import).
 
     poc/patients/index.html                    every patient and run: status, headline numbers, thumbnail, link
-    poc/patients/<name>/<run>/report.html      the walk-through of one run: numbers, then each stage with its pictures and a plain caption
+    poc/patients/<name>/<run>/report.html      the walk-through of one run: numbers, then each stage with its pictures and a four-line explanation
 
 Plain files with relative links and no fetch(), so they open from a double-click (file://) as well as from any web server.
 Rebuild everything:  python -m core.poc_site
@@ -13,7 +13,6 @@ import html
 import json
 import time
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,14 +37,16 @@ h1{font-size:22px;margin:0}h2{font-size:20px;margin:0 0 4px}h3{font-size:15px;ma
 .flow a:hover{border-color:var(--orange);text-decoration:none}.flow i{color:var(--mute);font-style:normal}
 nav.stages{position:sticky;top:0;z-index:5;background:rgba(255,250,244,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}nav.stages .wrap{display:flex;gap:6px;padding:8px 20px;flex-wrap:wrap}
 nav.stages a{padding:5px 12px;border-radius:999px;font-size:13px;color:var(--ink);border:1px solid transparent}nav.stages a:hover{background:var(--orange2);text-decoration:none}
-section.stage{margin:34px 0}section.stage>h2 .n{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--orange);color:#fff;font-size:15px;margin-right:8px}
+section.stage{margin:34px 0;scroll-margin-top:100px}section.stage>h2 .n{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--orange);color:#fff;font-size:15px;margin-right:8px}
 figure{margin:14px 0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px}figure img{width:100%;height:auto;border-radius:8px;cursor:zoom-in;display:block}
 figcaption{color:var(--mute);font-size:13px;margin-top:8px}figcaption b{color:var(--ink)}
+.ex{margin-top:12px}.ex h3{margin:0 0 8px;font-size:17px;color:var(--ink);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ex .tag{font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:#f3f4f6;color:#4b5563}.ex .tag.step{background:var(--orange2);color:#9a3412}
+.ex dl{display:grid;grid-template-columns:130px 1fr;gap:6px 14px;margin:0;font-size:15px;color:var(--ink)}.ex dt{font-weight:700;color:#9a3412}.ex dd{margin:0}
+.io{display:grid;grid-template-columns:1fr auto 1.2fr auto 1fr;gap:10px;align-items:center;background:var(--orange2);border-radius:12px;padding:12px 16px;margin:12px 0}.io b{display:block;font-size:12px;color:#9a3412}.io i{font-style:normal;color:#9a3412;font-size:18px}
+@media(max-width:640px){.ex dl{grid-template-columns:1fr;gap:2px}.ex dd{margin-bottom:8px}.io{grid-template-columns:1fr}.io i{display:none}}
 pre.note{white-space:pre-wrap;word-wrap:break-word;background:#fff;border:1px solid var(--line);border-left:4px solid var(--orange);border-radius:10px;padding:12px 14px;font:13px/1.55 Consolas,"Cascadia Mono",monospace;margin:12px 0}
 .callout{background:var(--orange2);border:1px solid #f9c9a4;border-radius:12px;padding:12px 14px;font-size:14px}
-.ai-polish{margin-top:18px;background:#f5f8ff;border:1px solid #dbe6fe;border-left:5px solid var(--blue);border-radius:14px;padding:14px 18px}
-.ai-polish .tag{display:inline-block;background:var(--blue);color:#fff;font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:2px 9px;border-radius:999px;margin-bottom:8px}
-.ai-polish p{margin:6px 0}.ai-polish .src{color:var(--mute);font-size:12px;margin-top:8px}
 .concl{margin-top:18px;background:#fff;border:1px solid var(--line);border-left:5px solid var(--orange);border-radius:14px;padding:14px 18px}
 .concl h3{margin:0 0 8px;font-size:16px}.concl p{margin:6px 0}.concl ul{margin:6px 0 6px 0;padding-left:20px}
 ul.checks{list-style:none;padding-left:0!important}ul.checks li{padding:5px 8px 5px 30px;border-radius:8px;margin:4px 0;position:relative;font-size:14px}
@@ -91,10 +92,25 @@ def _fmt(v, unit=""):
     return "&ndash;" if v is None else f"{v:.1f}{unit}"
 
 
-def _figure(run: Path, rel: str, caption: str) -> str:
+def _figure(run: Path, rel: str, ex: dict) -> str:
+    """One picture with its four-line explanation (core/poc_explain.py): what it is, made from, what it gave, used for."""
     if not (run / rel).exists():
         return ""
-    return f'<figure><img src="{_u(rel)}" alt="{html.escape(rel)}" loading="lazy"><figcaption>{caption}</figcaption></figure>'
+    cap = ""
+    if rel in ex:
+        title, path, what, made, gave, used = ex[rel]
+        rows = "".join(f"<dt>{k}</dt><dd>{html.escape(v)}</dd>" for k, v in
+                       (("This graph is", what), ("Made from", made), ("It gave us", gave), ("Used next for", used)) if v)
+        cap = (f'<figcaption class="ex"><h3>{html.escape(title)} <span class="tag{" step" if path.startswith("Step") else ""}">{html.escape(path)}</span></h3>'
+               f'<dl>{rows}</dl></figcaption>')
+    return f'<figure><img src="{_u(rel)}" alt="{html.escape(rel)}" loading="lazy">{cap}</figure>'
+
+
+def _io_html(line) -> str:
+    if not line:
+        return ""
+    a, b, c = (html.escape(x) for x in line)
+    return f'<div class="io"><div><b>Takes in</b>{a}</div><i>&rarr;</i><div><b>Decides</b>{b}</div><i>&rarr;</i><div><b>Hands over</b>{c}</div></div>'
 
 
 def _note(run: Path, rel: str) -> str:
@@ -114,19 +130,6 @@ def _concl_html(st: dict) -> str:
             f'{"<p><b>What it shows.</b></p><ul>" + found + "</ul>" if found else ""}'
             f'{"<p><b>Checks (each one can be verified against the numbers above):</b></p><ul class=checks>" + checks + "</ul>" if checks else ""}'
             f'<p><b>What happens next.</b> {html.escape(st["next"])}</p></div>')
-
-
-def _polish_html(polish: Optional[dict], key: str) -> str:
-    """One AI-polished paragraph, if the run has one for this key and it passed the fact-check guardrail.
-    Absent entirely (not an error message) whenever polishing was off, failed, or didn't pass — the plain
-    deterministic text above/below it already stands on its own either way."""
-    item = (polish or {}).get(key)
-    if not item or not item.get("text"):
-        return ""
-    return (f'<div class="ai-polish"><span class="tag">AI-polished, fact-checked</span>'
-            f'<p>{html.escape(item["text"])}</p>'
-            f'<p class="src">Written by {html.escape(item.get("generated_by") or "?")}; every number independently checked against the measured values above '
-            f'by {html.escape(item.get("checked_by") or "?")} before this paragraph was allowed on the page.</p></div>')
 
 
 def _short_html(con: dict) -> str:
@@ -165,7 +168,6 @@ def build_run_page(run: Path) -> None:
             (run / "conclusions.txt").write_text(poc_conclusions.to_text(con), encoding="utf-8")
         except Exception:
             con = None
-    polish = _json(run / "llm_polish.json") or None
     body = []
     if state in ("queued", "running", "recording"):
         body.append(f'<div class="callout">This report is still being built (<b>{html.escape(state)}</b>). Reload in a minute.</div>')
@@ -187,52 +189,37 @@ def build_run_page(run: Path) -> None:
         body.append(f'<div class="callout"><b>Slow camera: {fps:.1f} frames per second</b> reached the app during this run '
                     '(a busy laptop or dim light; 25-30 is normal). Live frames are re-timed onto a steady 30 per second grid, '
                     'so every stage still runs, but the readings are less reliable.</div>')
-    stage1 = (_figure(run, "01_frames_and_rgb/contact_sheet_with_patches.png",
-                      "<b>Video &rarr; frames.</b> The recording is split into frames. The green box is the detected face; the three small boxes are the skin patches "
-                      "(forehead, left cheek, right cheek) whose colours are averaged in every frame.")
-              + _figure(run, "01_frames_and_rgb/channel_frames_sheet.png",
-                        "<b>Red, green and blue frames.</b> The same frames seen through only one colour channel. The pulse cannot be seen by eye: each heartbeat changes the brightness by about half a percent.")
-              + _figure(run, "01_frames_and_rgb/rgb_trace.png",
-                        "<b>Average R, G, B per frame.</b> Top: the colour level of the face patches over time. Bottom: the same after removing the slow level &mdash; the tiny wobble that remains is the pulse.")
-              + _figure(run, "01_frames_and_rgb/channel_contribution.png",
-                        "<b>Which colour contributes more.</b> (a) pulse size, (b) pulse signal-to-noise, (c) by skin patch, (d) the weight CHROM and POS give each colour. Values are printed on the bars.")
+    try:
+        from core import poc_explain
+        ex, io = poc_explain.explain(rs), poc_explain.stage_lines(rs)
+    except Exception:                                                  # noqa: BLE001  the pictures must show even without their text
+        ex, io = {}, [None] * 8
+    stage1 = (_figure(run, "01_frames_and_rgb/contact_sheet_with_patches.png", ex)
+              + _figure(run, "01_frames_and_rgb/channel_frames_sheet.png", ex)
+              + _figure(run, "01_frames_and_rgb/rgb_trace.png", ex)
+              + _figure(run, "01_frames_and_rgb/channel_contribution.png", ex)
               + _note(run, "01_frames_and_rgb/channel_contribution.txt"))
-    stage2 = (_figure(run, "02_pulse_signals_chrom_pos/pulse_chrom.png",
-                      "<b>CHROM pulse.</b> Grey = raw projection of the three colours; green = after the band-pass filter (what the engine uses). Each red triangle is one heartbeat &mdash; counting them gives the rate.")
-              + _figure(run, "02_pulse_signals_chrom_pos/pulse_pos.png", "<b>POS pulse.</b> A second, independent formula for the same pulse. When the two agree the reading is more trustworthy.")
-              + _figure(run, "02_pulse_signals_chrom_pos/chrom_vs_pos.png", "<b>CHROM vs POS</b> on the same last 10 seconds."))
-    stage3 = (_figure(run, "03_welch_spectrum/welch_spectrum.png",
-                      "<b>Welch frequency spectrum.</b> The band-passed pulse converted to frequency (shown in beats per minute). The tallest peak is the heart rate; extra peaks are harmonics or noise &mdash; the reason a model is needed.")
+    stage2 = (_figure(run, "02_pulse_signals_chrom_pos/pulse_chrom.png", ex)
+              + _figure(run, "02_pulse_signals_chrom_pos/pulse_pos.png", ex)
+              + _figure(run, "02_pulse_signals_chrom_pos/chrom_vs_pos.png", ex))
+    stage3 = (_figure(run, "03_welch_spectrum/welch_spectrum.png", ex)
               + _note(run, "03_welch_spectrum/peaks.txt"))
-    stage4 = (_figure(run, "04_ensemble/selector_candidates.png", "<b>Peak selector.</b> Candidate peaks taken from the CHROM and POS spectra, each scored by 200 small decision trees. Green = the peak it chose.")
-              + _figure(run, "04_ensemble/tracker_posterior.png", "<b>Spectro-temporal tracker.</b> A small convolutional network looks at the last 11 spectra. Bright = it is confident the heart rate is there; it favours peaks that persist over time.")
-              + _figure(run, "04_ensemble/decisions_timeline.png", "<b>Every decision.</b> Blue = selector, orange = tracker; the final answer is the median of each, then their mean (green line).")
+    stage4 = (_figure(run, "04_ensemble/selector_candidates.png", ex)
+              + _figure(run, "04_ensemble/tracker_posterior.png", ex)
+              + _figure(run, "04_ensemble/decisions_timeline.png", ex)
               + _note(run, "04_ensemble/ensemble_result.txt"))
-    def _f(rel, cap):
-        return _figure(run, rel, cap)
-    stage5 = (_f("05_breathing_regions/regions_tracked.png", "<b>What was tracked.</b> Left and right shoulder, chest and head "
-                 "(coloured) and two patches of wall (grey) as a control. Each box is followed to a fraction of a pixel every frame.")
-              + _f("05_breathing_regions/regions_over_time.png", "<b>The boxes over the whole run.</b> They stay on the same body parts.")
-              + _f("05_breathing_regions/inhale_vs_exhale.png", "<b>One breath, frame by frame.</b> Breath out, breath in, and what "
-                   "moved between them (brightness changes cancelled). Breathing lights up the shoulder and collar outlines; "
-                   "a still wall stays dark.")
-              + _f("05_breathing_regions/movement_per_region.png", "<b>How much each region moved at breathing speed.</b> The body "
-                   "should move clearly more than the wall.")
+    stage5 = (_figure(run, "05_breathing_regions/regions_tracked.png", ex)
+              + _figure(run, "05_breathing_regions/regions_over_time.png", ex)
+              + _figure(run, "05_breathing_regions/inhale_vs_exhale.png", ex)
+              + _figure(run, "05_breathing_regions/movement_per_region.png", ex)
               + _note(run, "05_breathing_regions/regions.txt"))
-    stage6 = (_f("06_breathing_waveform/raw_to_clean.png", "<b>From raw position to a breathing wave.</b> Raw up-down position "
-                 "(drifts), minus the wall (camera shake removed), then only breathing speeds kept.")
-              + _f("06_breathing_waveform/all_regions_same_scale.png", "<b>Every region on the same scale.</b> The body breathes, "
-                   "the wall stays flat.")
-              + _f("06_breathing_waveform/breaths_counted.png", "<b>Every breath, counted one by one.</b> Green dots = the top of "
-                   "each breath; below, the breath-to-breath rate. An independent check on the frequency method in stage 7."))
-    stage7 = (_f("07_breathing_spectrum/breathing_spectrum.png", "<b>Breathing spectrum.</b> Each region's movement as "
-                 "frequencies; where the body regions share one tall peak, that is the breathing rate.")
-              + _f("07_breathing_spectrum/rate_over_time.png", "<b>Breathing rate over time.</b> Bright = where the breathing power "
-                   "is in each 20 s window (as in the app); green dots = the readings the app made.")
+    stage6 = (_figure(run, "06_breathing_waveform/raw_to_clean.png", ex)
+              + _figure(run, "06_breathing_waveform/all_regions_same_scale.png", ex)
+              + _figure(run, "06_breathing_waveform/breaths_counted.png", ex))
+    stage7 = (_figure(run, "07_breathing_spectrum/breathing_spectrum.png", ex)
+              + _figure(run, "07_breathing_spectrum/rate_over_time.png", ex)
               + _note(run, "07_breathing_spectrum/peaks.txt"))
-    stage8 = (_f("08_breathing_decision/decision_timeline.png", "<b>Why each reading was shown or hidden.</b> Confidence (shown "
-                 "above the dotted line), left vs right shoulder agreement, and every reading: orange = shown, grey = hidden, "
-                 "x = wall veto. Green = session result; blue dashed = the old pulse-based method.")
+    stage8 = (_figure(run, "08_breathing_decision/decision_timeline.png", ex)
               + _note(run, "08_breathing_decision/respiration_result.txt"))
     downloads = [(r, f) for r, f in (("01_frames_and_rgb/rgb_per_frame.csv", "RGB per frame (CSV)"), ("02_pulse_signals_chrom_pos/pulse_last10s.csv", "Pulse waveforms, last 10 s (CSV)"),
                                       ("06_breathing_waveform/breaths.csv", "Every breath (CSV)"),
@@ -251,16 +238,15 @@ def build_run_page(run: Path) -> None:
 {''.join(body)}
 <div class="grid g4" style="margin-top:14px">{stats}</div>
 {_short_html(con) if con else ''}
-{_polish_html(polish, 'headline')}
 <div class="flow"><a href="#s1">Video</a><i>&rarr;</i><a href="#s1">Frames</a><i>&rarr;</i><a href="#s1">Average R,G,B</a><i>&rarr;</i><a href="#s2">CHROM / POS pulse</a><i>&rarr;</i><a href="#s3">Band-pass + Welch spectrum</a><i>&rarr;</i><a href="#s4">Selector + tracker</a><i>&rarr;</i><a href="#s4"><b>Heart rate</b></a><i>&middot;</i><a href="#s5">Shoulder / chest boxes</a><i>&rarr;</i><a href="#s6">Breathing wave</a><i>&rarr;</i><a href="#s7">Spectrum</a><i>&rarr;</i><a href="#s8"><b>Breathing</b></a></div></section>
-<section class="stage" id="s1"><h2><span class="n">1</span>Video to frames, and the average red, green and blue</h2>{stage1}{_concl_html(con["stages"][0]) if con else ""}{_polish_html(polish, "stage1")}</section>
-<section class="stage" id="s2"><h2><span class="n">2</span>CHROM and POS: colours to a pulse signal</h2>{stage2}{_concl_html(con["stages"][1]) if con else ""}{_polish_html(polish, "stage2")}</section>
-<section class="stage" id="s3"><h2><span class="n">3</span>Welch transform: pulse to frequency</h2>{stage3}{_concl_html(con["stages"][2]) if con else ""}{_polish_html(polish, "stage3")}</section>
-<section class="stage" id="s4"><h2><span class="n">4</span>The ensemble: choosing the heart rate</h2>{stage4}{_concl_html(con["stages"][3]) if con else ""}{_polish_html(polish, "stage4")}</section>
-<section class="stage" id="s5"><h2><span class="n">5</span>Breathing: where it looked</h2>{stage5}{_concl_html(con["stages"][4]) if con and len(con["stages"]) > 4 else ""}{_polish_html(polish, "stage5")}</section>
-<section class="stage" id="s6"><h2><span class="n">6</span>Breathing: the wave, and every breath counted</h2>{stage6}{_concl_html(con["stages"][5]) if con and len(con["stages"]) > 5 else ""}{_polish_html(polish, "stage6")}</section>
-<section class="stage" id="s7"><h2><span class="n">7</span>Breathing: spectrum and rate over time</h2>{stage7}{_concl_html(con["stages"][6]) if con and len(con["stages"]) > 6 else ""}{_polish_html(polish, "stage7")}</section>
-<section class="stage" id="s8"><h2><span class="n">8</span>Breathing: the decision and the final number</h2>{stage8}{_concl_html(con["stages"][7]) if con and len(con["stages"]) > 7 else ""}{_polish_html(polish, "stage8")}</section>
+<section class="stage" id="s1"><h2><span class="n">1</span>Video to frames, and the average red, green and blue</h2>{_io_html(io[0])}{stage1}{_concl_html(con["stages"][0]) if con else ""}</section>
+<section class="stage" id="s2"><h2><span class="n">2</span>CHROM and POS: colours to a pulse signal</h2>{_io_html(io[1])}{stage2}{_concl_html(con["stages"][1]) if con else ""}</section>
+<section class="stage" id="s3"><h2><span class="n">3</span>Welch transform: pulse to frequency</h2>{_io_html(io[2])}{stage3}{_concl_html(con["stages"][2]) if con else ""}</section>
+<section class="stage" id="s4"><h2><span class="n">4</span>The ensemble: choosing the heart rate</h2>{_io_html(io[3])}{stage4}{_concl_html(con["stages"][3]) if con else ""}</section>
+<section class="stage" id="s5"><h2><span class="n">5</span>Breathing: where it looked</h2>{_io_html(io[4])}{stage5}{_concl_html(con["stages"][4]) if con and len(con["stages"]) > 4 else ""}</section>
+<section class="stage" id="s6"><h2><span class="n">6</span>Breathing: the wave, and every breath counted</h2>{_io_html(io[5])}{stage6}{_concl_html(con["stages"][5]) if con and len(con["stages"]) > 5 else ""}</section>
+<section class="stage" id="s7"><h2><span class="n">7</span>Breathing: spectrum and rate over time</h2>{_io_html(io[6])}{stage7}{_concl_html(con["stages"][6]) if con and len(con["stages"]) > 6 else ""}</section>
+<section class="stage" id="s8"><h2><span class="n">8</span>Breathing: the decision and the final number</h2>{_io_html(io[7])}{stage8}{_concl_html(con["stages"][7]) if con and len(con["stages"]) > 7 else ""}</section>
 <section class="callout"><b>Read this honestly.</b> Breathing (stage 5) is measured from shoulder/chest motion; it has been validated on one adult
 webcam recording with known paced breathing (error 0.3/min) and on expert-counted children's videos, not yet on many adults. For heart rate: the ensemble models were trained on recorded sessions from public datasets (UBFC-rPPG, UBFC-Phys); if this recording is one of them its result is
 optimistic. For a new person or camera the realistic error is the out-of-fold figure of about <b>3.9 BPM</b> (125 recorded sessions, 75 people; classical CHROM alone 11.35, old ML correction 6.69 on the same sessions).

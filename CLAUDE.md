@@ -159,6 +159,8 @@ Full build story, measurements and the NOT-verified list: `data/evolution/20-voi
   max 2 parallel, failures contained; `VITAL_POC=0` disables; `poc/patients/` is git-ignored — it holds face images). Stage 5 (Era 29) adds respiration: live runs save the app's own `LiveMotionRR` state (`rr_motion.npz`, via `LiveTraceRecorder.attach_rr_motion` in `web/routes.py::_poc_finish_live`), uploads run the same engine; check with `scripts/test_poc_respiration.py`. The live recorder
   (`LiveTraceRecorder`, camera hooks `record_roi_parts` / `capture_clean_frame`) was tested with a file standing in for a camera, NOT yet on the real webcam.
   Plain conclusions (`core/poc_conclusions.py`) are built from the measured numbers only, never an LLM — deliberately, see Era 8's 6.2% figure above.
+- **Each report picture is explained by `core/poc_explain.py`** (four fixed lines, numbers from `result.json`, no LLM). It replaced the AI-polished
+  section below on the page (user decision 2026-12-23): `VITAL_POC_LLM` now defaults to OFF and the page no longer shows it.
 - **AI-polished wording for those conclusions (Era 26), guarded by real NeMo Guardrails — read `data/evolution/26-poc-llm-polish.md` first.**
   Runs in an ISOLATED venv (`tools/poc_llm/venv` — nemoguardrails/langchain live ONLY there, never in the main app venv, to avoid colliding with CrewAI's
   own pins), own API key (`NVIDIA_API_KEY_POC`), own self-healing pool (`core/poc_llm_pool.py` — model choices tested, not assumed: most of the account's

@@ -69,8 +69,7 @@ def main():
                 st.append(json.loads((Path(r) / "status.json").read_text()).get("state"))
             except Exception:
                 st.append(None)
-        polished = all((Path(r) / "llm_polish.json").exists() or (Path(r) / "llm_polish.log").exists() for r in runs)
-        if all(x in ("done", "failed", "skipped") for x in st) and (polished or time.time() - t0 > 600):
+        if all(x in ("done", "failed", "skipped") for x in st):
             break
         time.sleep(5)
     print("final states:", st, f"after {time.time() - t0:.0f} s")

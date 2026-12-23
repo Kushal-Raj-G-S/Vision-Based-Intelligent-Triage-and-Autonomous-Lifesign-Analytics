@@ -36,6 +36,7 @@ CHECKPOINT_S = 10.0                 # live sessions are saved to disk this often
 MAX_TRACE_ROWS = 200_000            # ~55 min at 60 rows/s; a longer live session is simply not recorded past this
 _SEM = threading.Semaphore(MAX_PARALLEL)
 
+# OFF by default since 2026-12-23: the report page no longer shows it (core/poc_explain.py explains each picture instead).
 # AI-polished wording for the conclusions (core/poc_llm_polish.py) — a SEPARATE, isolated venv (nemoguardrails +
 # langchain live only here, never in the app's own venv) and its own semaphore, so it never competes with, slows,
 # or is slowed by the report-builder jobs above or the main triage crew's own LLM pool/API usage.
@@ -48,7 +49,7 @@ def enabled() -> bool:
 
 
 def llm_polish_enabled() -> bool:
-    return (os.environ.get("VITAL_POC_LLM", "1").strip().lower() not in ("0", "false", "off", "no")
+    return (os.environ.get("VITAL_POC_LLM", "0").strip().lower() not in ("0", "false", "off", "no")
             and LLM_VENV_PY.exists() and bool(os.environ.get("NVIDIA_API_KEY_POC") or os.environ.get("NVIDIA_API_KEY")))
 
 
