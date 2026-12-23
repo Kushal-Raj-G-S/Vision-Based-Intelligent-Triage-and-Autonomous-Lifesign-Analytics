@@ -113,6 +113,7 @@ export default function Home() {
 
   // Connection and settings state
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
+  const pollFailRef = useRef(0);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [selectedCamera, setSelectedCamera] = useState<number | null>(null);
   // Optical Device mode: a live camera, or a previously uploaded video file
@@ -260,10 +261,17 @@ export default function Home() {
           const res = await fetch(`${BACKEND_URL}/status`);
           if (res.ok) {
             const data = await res.json();
+            pollFailRef.current = 0;
             setMetrics(data);
-          }
-        } catch (e) {
-          console.error("Status poll error:", e);
+          } else pollFailRef.current += 1;
+        } catch {
+          pollFailRef.current += 1;
+        }
+        // Backend gone (~1.5 s of failed polls): the last numbers are no longer current, so take them off the screen.
+        if (pollFailRef.current >= 5) {
+          setMetrics((m) => m.status === 'DISCONNECTED' ? m : { ...m, bpm: 0, rr: 0, hrv: 0, stress_index: 0, sqi: 0, snr_db: 0, confidence: 0,
+            rr_confidence: 0, classification: '', rr_classification: '', ppg_signal: [], is_live: false, has_source: false, face_detected: false,
+            calibration_done: false, status: 'DISCONNECTED', warnings: ['Connection to the VITAL server was lost'] });
         }
       }, 300);
     } else {
@@ -873,7 +881,7 @@ export default function Home() {
                 <div className="bm-view">
                   <div className="bm-view-media group">
                     {backendOnline ? (
-                      metrics.status === 'IMAGE_READY' || metrics.remark === 'IMAGE_DEMO' ? (
+                      metrics.status === 'IMAGE_READY' ? (
                         <img src={`${BACKEND_URL}/image_feed`} alt="Intake snapshot" />
                       ) : (
                         <img
@@ -905,6 +913,7 @@ export default function Home() {
                       VIDEO_ENDED: 'Video ended',
                       DISCONNECTED: 'Disconnected',
                       IMAGE_READY: 'Still image',
+                      CAMERA_LOST: 'Camera lost',
                     } as Record<string, string>)[metrics.status] ?? metrics.status}</span>
                     {metrics.face_detected && <span className="ok">Face locked</span>}
                     {metrics.is_live && <span className="rec">Recording</span>}

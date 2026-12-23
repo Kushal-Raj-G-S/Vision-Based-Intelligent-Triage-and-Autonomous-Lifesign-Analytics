@@ -324,10 +324,16 @@ def _ensemble_bpm(min_selector: int = 10):
     return est['bpm']
 
 
+FACE_LOST_S = 5.0            # after this long without a face the display goes blank: an old reading must never look current
+_BLANK = {'bpm': 0, 'bpm_instant': 0, 'confidence': 0, 'sqi': 0, 'snr_db': 0, 'ohi': 0, 'stability': 0, 'rr': 0, 'rr_instant': 0,
+          'rr_confidence': 0, 'hrv': 0, 'stress_index': 0, 'classification': 'UNKNOWN', 'rr_classification': '--', 'ppg_signal': []}
+
+
 def generate_frames(clean: bool = False, pulse: bool = False):
     """MJPEG generator. Runs for the lifetime of the /video_feed request.
     clean=True streams frames without the debug face/ROI rectangles (kiosk)."""
     calibration_done = False
+    t_face = None                    # when a face was last seen (seconds; wall clock live, video time for a file)
 
     while not web.session.stop_event.is_set():
         frame_bytes, roi_data, is_moving, motion_delta = web.camera.get_frame(annotate=not clean, pulse=pulse)
@@ -344,6 +350,16 @@ def generate_frames(clean: bool = False, pulse: bool = False):
             yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
             time.sleep(0.2)
             continue
+
+        # ── Live camera stopped delivering frames (unplugged, taken by another app) ──
+        if frame_bytes is None and web.session.is_live_camera:
+            with web.session.processing_lock:
+                web.session.metrics.update(_BLANK, status='CAMERA_LOST', is_live=False, face_detected=False, has_source=False,
+                                           warnings=['Camera lost — check the cable, then press Start again'])
+                web.session.is_live_camera = False
+                web.camera.release_video()
+            _poc_finish_live()
+            break
 
         # ── Video file ended ─────────────────────────────────────────
         if frame_bytes is None:
@@ -579,6 +595,13 @@ def generate_frames(clean: bool = False, pulse: bool = False):
                 web.session.metrics['rr_confidence']    = rr_cal_conf
                 web.session.metrics['rr_classification'] = _classify_respiratory_rate(rr_cal)
 
+            now_s = (time.perf_counter() if web.session.is_live_camera
+                     else web.session.frame_count / max(1.0, web.camera.get_source_fps(default=30.0)))
+            if roi_data is not None or t_face is None:
+                t_face = now_s
+            elif now_s - t_face > FACE_LOST_S:
+                web.session.metrics.update(_BLANK, status='NO_FACE', face_detected=False)
+
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         # A live camera read already blocks until the next frame, so the extra 20 ms only lowers the real frame rate.
         time.sleep(0.0 if web.session.is_live_camera else 0.02)
@@ -753,6 +776,15 @@ def _is_image_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in web.IMAGE_EXTENSIONS
 
 
+def _video_opens(path) -> bool:
+    import cv2
+    cap = cv2.VideoCapture(path)
+    try:
+        return bool(cap.isOpened() and cap.read()[0])
+    finally:
+        cap.release()
+
+
 @app.route('/upload', methods=['POST'])
 def upload_video():
     if 'video' not in request.files:
@@ -763,7 +795,15 @@ def upload_video():
     filename  = secure_filename(file.filename)
     # Upload folder relative to package root
     filepath  = os.path.join(app.root_path, '..', web.UPLOAD_FOLDER, filename)
-    file.save(filepath)
+    # Save under a temporary name first: a broken upload must not replace a good recording of the same name.
+    stem, ext = os.path.splitext(filepath)
+    part = f"{stem}.uploading{ext}"
+    file.save(part)
+    if not _is_image_file(filename) and not _video_opens(part):
+        os.remove(part)
+        return jsonify({'error': 'This file is empty or not a readable video.'}), 400
+    if os.path.exists(part):
+        os.replace(part, filepath)
 
     if _is_image_file(filename):
         web.session.stop_event.set()
@@ -781,17 +821,10 @@ def upload_video():
             web.session.image_mode = True
             web.session.bpm_history.clear()
             web.session.metrics.update({
-                'bpm': 72,
-                'confidence': 15,
+                **_BLANK,                      # a photo has no pulse in it: never show made-up numbers
                 'status': 'IMAGE_READY',
-                'classification': 'NORMAL',
-                'rr': 16,
-                'rr_confidence': 15,
-                'rr_classification': _classify_respiratory_rate(16),
-                'hrv': 35,
-                'stress_index': 40,
-                'warnings': ['Image demo estimate — use live/video for real vitals'],
-                'remark': 'IMAGE_DEMO',
+                'warnings': ['A still photo cannot give vital signs — use the camera or a video'],
+                'remark': 'STILL_IMAGE',
                 'estimated_lux': analysis['estimated_lux'],
                 'motion_delta': 0,
                 'is_live': False,
