@@ -7,6 +7,9 @@ load_dotenv()
 # Add current directory to python path for package imports
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
+from core.full_speed import keep_full_speed
+keep_full_speed()          # a minimised window must not slow the camera loop down
+
 from web import app
 
 if __name__ == '__main__':
@@ -19,4 +22,4 @@ if __name__ == '__main__':
     print("  Open http://localhost:3000 in your browser.")
     print("=" * 60)
     debug = os.getenv('FLASK_DEBUG', 'false').lower() == 'true'
-    app.run(debug=debug, host='0.0.0.0', port=5002, threaded=True, use_reloader=False)
+    app.run(debug=debug, host=os.getenv('VITAL_HOST', '127.0.0.1'), port=5002, threaded=True, use_reloader=False)

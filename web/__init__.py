@@ -124,6 +124,8 @@ _cors_origins = [
 ]
 CORS(app, resources={r"/*": {"origins": _cors_origins}})
 log.info("CORS allowed origins: %s", _cors_origins)
+from web import access as _access  # noqa: E402
+_access.install(app, lambda: API_KEY, set(_cors_origins))
 
 app.config.update(
     UPLOAD_FOLDER=UPLOAD_FOLDER,

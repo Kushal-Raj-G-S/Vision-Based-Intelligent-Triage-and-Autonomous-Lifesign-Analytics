@@ -12,3 +12,8 @@ Tunable: window 8-20 s, grid cells kept, tree depth 3-6 / iterations 100-400, Vi
 Decision: the ONE configuration with lowest dev CV MAE goes to the final test, once. Ship (flag default OFF) only if on the final test
   MAE is lower than the shipped ensemble AND paired subject bootstrap on ALL out-of-sample sessions (dev CV + test) has a 95% CI
   excluding zero, AND it beats the constant on MAE and slope. Must be runnable with the production (Haar) face box.
+
+## Addition (dated 2026-12-23, after the reference audit, BEFORE any campaign HR estimate existed)
+Secondary view "verified reference": UBFC-Phys sessions whose repo truth agrees within 5 BPM with an independent spectral reading of the
+same wristband signal (research/hr_campaign/label_audit.py, reference only), plus all UBFC-rPPG sessions with a reliable oximeter.
+The primary metric, the labels and the decision rule are unchanged.

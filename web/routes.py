@@ -1565,7 +1565,7 @@ def waiting_room_api():
     try:
         entries = _waiting_list()
     except Exception as exc:
-        return jsonify({'success': False, 'error': f'Waiting room unavailable: {exc}'}), 503
+        return jsonify({'success': False, 'error': 'Waiting room temporarily unavailable.'}), 503
     public = [{k: e[k] for k in ('token', 'esi_level', 'status', 'position', 'est_wait_min')}
               for e in entries]
     return jsonify({
@@ -1595,7 +1595,7 @@ def patient_status_api(patient_id):
     try:
         changed = set_patient_status(patient_id, status)
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 503
+        print(f"[DB] {exc}"); return jsonify({'success': False, 'error': 'Database temporarily unreachable.'}), 503
     if not changed:
         return jsonify({'success': False, 'error': 'No such patient.'}), 404
     return jsonify({'success': True, 'id': patient_id, 'status': status})
@@ -1615,7 +1615,7 @@ def queue_mark_api():
                 set_patient_status(e['id'], status)
                 return jsonify({'success': True, 'token': token, 'status': status})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 503
+        print(f"[DB] {exc}"); return jsonify({'success': False, 'error': 'Database temporarily unreachable.'}), 503
     return jsonify({'success': False, 'error': 'Token not in the waiting room.'}), 404
 
 
@@ -1629,7 +1629,7 @@ def call_next_api():
                 set_patient_status(e['id'], 'called')
                 return jsonify({'success': True, 'token': e['token'], 'id': e['id'], 'esi_level': e['esi_level']})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 503
+        print(f"[DB] {exc}"); return jsonify({'success': False, 'error': 'Database temporarily unreachable.'}), 503
     return jsonify({'success': False, 'error': 'Nobody is waiting.'}), 404
 
 
@@ -1647,7 +1647,7 @@ def triage_queue_api():
         print(f"[APP] Failed to fetch triage queue from Neon: {e}")
         return jsonify({
             'success': False,
-            'error': f'Database temporarily unreachable: {e}. Records are not lost — retry shortly.',
+            'error': 'Database temporarily unreachable. Records are not lost — retry shortly.',
         }), 503
 
     return jsonify({

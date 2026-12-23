@@ -8,13 +8,15 @@ services:
       dockerfile: Dockerfile
     container_name: vital-backend-service
     ports:
-      - "5002:5002"
+      - "127.0.0.1:5002:5002"
     volumes:
       - ./uploads:/app/uploads
     env_file:
       - .env
     environment:
       - FLASK_DEBUG=false
+      - VITAL_HOST=0.0.0.0        # inside the container; publish the port on a trusted network only
+      - VITAL_ALLOW_LAN=1
     restart: always
 
   # Next.js Frontend
