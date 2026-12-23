@@ -1,0 +1,17 @@
+# LEDGER
+
+| # | Claim | Evidence | Result | Status |
+|---|---|---|---|---|
+| 1 | Shipped HR ensemble MAE 3.75 on 125 sessions (out-of-fold) | metrics from results_sessions.csv + results_deep4_sessions.csv | 3.75 [2.74, 4.94], slope 0.83 | verified (number) |
+| 2 | Briefing: "3.75 is a clean headline result" | data/evolution/22 (one of ~22 combinations scored on the same data; shipped weights trained on all 125) | post-hoc pick; shipped weights have no unseen test | REFUTED |
+| 3 | Briefing: "live breathing validated on adults at 0.2" | data/evolution/29 section 3; scripts/rr_startup_eval.py (0.32 with the 20 s window) | one adult, paced, a recording | REFUTED |
+| 4 | Briefing: "wall patches never move" | live run: corr(l_shoulder, bg_right) = +0.52, earlier this session; breathing-band motion 0.02-0.03% of face height | small but not zero | REFUTED |
+| 5 | Briefing: "validate_rr_bidmc.py works with defaults" | run with --baseline --limit 1 | "No bidmc_*_Signals.csv found"; needs --root | REFUTED |
+| 6 | BIDMC / CapnoBase contact breathing | validators with --root, stride 6 | session MAE 1.05 / 1.72 (docs at stride 3: 0.96 / 1.84) | verified |
+| 7 | UBFC-Phys truth is internally inconsistent in many sessions | research/hr_campaign/label_audit.py | 35/75 differ >5 BPM, 23/75 >10 BPM between two readings of the same wristband | verified |
+| 8 | Shipped HR error concentrates where the reference is inconsistent | dev Phys: verified 2.59, unverified 6.82 | all 4 gross misses unverified | verified |
+| 9 | Windows throttles background/minimised python ~11x in Silent mode | research/fullspeed.py bench: 1.38 s -> 0.12 s | process opt-out fixes it | verified (benchmark) |
+| 10 | Throttling caused the 3 fps expo demo | backend was started minimised in Silent mode | plausible, not reproduced on that day's setup | UNVERIFIED |
+| 11 | Anyone on the LAN could wipe the queue / read patients | tests/test_access.py: 6 of 10 failed before, 0 after | fixed | verified |
+| 12 | Stale HR stayed on screen after the face left | tests/test_stale_vitals.py: 5 of 6 failed before, 0 after | fixed | verified |
+| 13 | RR 6/min was triaged "normal", no review | tests/test_clinical_low_rr.py failed before, passes after | fixed (review + wording; ESI unchanged) | verified |
