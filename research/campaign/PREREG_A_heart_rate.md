@@ -17,3 +17,16 @@ Decision: the ONE configuration with lowest dev CV MAE goes to the final test, o
 Secondary view "verified reference": UBFC-Phys sessions whose repo truth agrees within 5 BPM with an independent spectral reading of the
 same wristband signal (research/hr_campaign/label_audit.py, reference only), plus all UBFC-rPPG sessions with a reliable oximeter.
 The primary metric, the labels and the decision rule are unchanged.
+
+## Result so far and H5/H6 (dated 2026-12-23 18:15, before running them)
+H1-H4 did not beat the shipped ensemble on dev MAE (best 4.17 vs 3.90).
+ H5 snap: shipped answer moved to the nearest strong peak (within R BPM, R in {4,6,8,10}) of the whole-face CHROM+POS spectrum per window, sub-bin
+   (parabolic) resolution, median over windows; final = mean(shipped, snapped) or snapped.
+ H6 gate: H5 plus the H3 selector joining the mean only where its own mean top probability exceeds a threshold c chosen by
+   leave-one-subject-out (never on the scored subject).
+Decision rule unchanged. One configuration goes to the final test.
+
+## Frozen choice (dated 2026-12-23 18:25, before opening the HR final test)
+H6 "gate on snap10s R6 mean": base = mean(shipped, snap(W=10 s, R=6)); where the face-grid selector (H3 argmed, Haar grid, trained on all 95
+dev sessions, seeds 0-1) has mean top probability > c, answer = mean(base, selector). c = the dev-MAE minimiser. Dev LOSO: 3.73 vs 3.90,
+95% CI [-0.48, +0.06] - NOT significant on dev; it ships only if dev+test together exclude zero.

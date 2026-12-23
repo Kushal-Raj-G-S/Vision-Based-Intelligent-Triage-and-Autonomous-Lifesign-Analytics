@@ -37,8 +37,9 @@ def feats(z, hop=2):
             r += [(np.abs(top[t]-b) < 4).mean(), (np.abs(med-b) < 4).mean(), (np.abs(top[max(0, t-10):t+11]-b) < 4).mean(), (np.abs(top-b) < 4).mean(), top[t].std()]
             rows.append(r); tt.append(t); cc.append(b)
     return np.array(tt), np.array(cc), np.array(rows, np.float32)
+KEY = os.environ.get("HR_KEY", "haar")
 def prep(i):
-    z = load(i); z = with_old(i, z) if OLD else z; t, c, X = feats(z); return i, (t, c, X, z["gt300"][t])
+    z = load(i, KEY); z = with_old(i, z) if OLD else z; t, c, X = feats(z); return i, (t, c, X, z["gt300"][t])
 def decode(t, c, p):
     """session answers from candidate probabilities: argmax median; probability-mass peak; Viterbi median"""
     u = np.unique(t); pick = np.array([c[t == k][np.argmax(p[t == k])] for k in u]); w = np.array([p[t == k].max() for k in u]); mass = np.zeros(116)
@@ -58,21 +59,21 @@ def fit(D, ids, seed, sub, depth=4, it=200):
     w /= w.mean()
     return HC(max_depth=depth, max_iter=it, learning_rate=.06, min_samples_leaf=200, l2_regularization=5., max_features=.3, random_state=seed).fit(X, y, sample_weight=w)
 def job(a):
-    te, tr, s, kw = a; D = pickle.load(open(str(R/"dataset/cache/hr_sel_dev%s.pkl") % ("_old" if OLD else ""), "rb")); m = fit(D, tr, s, None, **kw); return {i: m.predict_proba(D[i][2])[:, 1] for i in te}
+    te, tr, s, kw = a; D = pickle.load(open(str(R/"dataset/cache/hr_sel_dev%s.pkl") % (("_old" if OLD else "")+("_mp" if KEY == "mp" else "")), "rb")); m = fit(D, tr, s, None, **kw); return {i: m.predict_proba(D[i][2])[:, 1] for i in te}
 def cv(ids, seeds=2, folds=6, **kw):
     sub = info(ids)[2]; u = np.unique(sub); J = []
     for s in range(seeds):
         f = dict(zip(u, np.random.default_rng(s).permutation(len(u)) % folds)); J += [([i for i, q in zip(ids, sub) if f[q] == k], [i for i, q in zip(ids, sub) if f[q] != k], s, kw) for k in range(folds)]
     P = {i: 0 for i in ids}
-    with Pool(6) as p:
+    with Pool(12) as p:
         for r in p.imap_unordered(job, J):
             for i, v in r.items(): P[i] = P[i]+v/seeds
     return P
 if __name__ == "__main__":
     ids = dev()
-    with Pool(6) as p: D = dict(p.map(prep, ids))
-    pickle.dump(D, open(str(R/"dataset/cache/hr_sel_dev%s.pkl") % ("_old" if OLD else ""), "wb")); t, ship, sub, ver, cond = info(ids); print(len(ids), "sessions")
+    with Pool(12) as p: D = dict(p.map(prep, ids))
+    pickle.dump(D, open(str(R/"dataset/cache/hr_sel_dev%s.pkl") % (("_old" if OLD else "")+("_mp" if KEY == "mp" else "")), "wb")); t, ship, sub, ver, cond = info(ids); print(len(ids), "sessions")
     orc = np.mean([np.mean([np.abs(D[i][1][D[i][0] == k]-D[i][3][D[i][0] == k]).min() <= 4 for k in np.unique(D[i][0])]) for i in ids]); print("candidate recall within 4 BPM: %.0f%%" % (100*orc)); report("SHIPPED", ship, ids)
-    P = cv(ids); pickle.dump(P, open(R/("dataset/cache/hr_sel_P%s.pkl" % ("_old" if OLD else "")), "wb")); A = [decode(D[i][0], D[i][1], P[i]) for i in ids]
+    P = cv(ids); pickle.dump(P, open(R/("dataset/cache/hr_sel_P%s.pkl" % (("_old" if OLD else "")+("_mp" if KEY == "mp" else ""))), "wb")); A = [decode(D[i][0], D[i][1], P[i]) for i in ids]
     for k in A[0]: report("H3 "+k, [a[k] for a in A], ids)
     for k in A[0]: report("H4 mean ship+"+k, (np.array([a[k] for a in A])+ship)/2, ids)
