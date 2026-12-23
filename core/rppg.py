@@ -46,6 +46,7 @@ from collections import deque
 from enum import Enum
 from typing import Literal, Optional
 
+import functools
 import numpy as np
 from scipy import signal
 from scipy.signal import find_peaks
@@ -454,10 +455,16 @@ def _safe_butter_sos(low: float, high: float, fs: float, order: int = 4,
             if low >= high:
                 log.warning("Filter build skipped: low %.3f >= high %.3f Hz", low, high)
                 return None
-        return signal.butter(order, [low, high], btype="bandpass", fs=fs, output="sos")
+        return _butter_band_cached(order, float(low), float(high), float(fs)).copy()
     except Exception as exc:
         log.warning("Filter build failed (%.2f–%.2f Hz): %s", low, high, exc)
         return None
+
+
+@functools.lru_cache(maxsize=512)
+def _butter_band_cached(order: int, low: float, high: float, fs: float) -> np.ndarray:
+    """signal.butter is deterministic: designing the same band again every frame only cost time (~2 ms each)."""
+    return signal.butter(order, [low, high], btype="bandpass", fs=fs, output="sos")
 
 
 def _guard_width(snr_db: float) -> float:
@@ -687,28 +694,25 @@ def _project_pos(
     output = np.zeros(n, dtype=np.float64)
     weight = np.zeros(n, dtype=np.float64)
     hann   = np.hanning(L)
+    nw = n - L + 1                                   # number of windows (step = 1 -> full overlap-add)
 
-    for start in range(0, n - L + 1, 1):          # step=1 → full overlap-add
-        end = start + L
-        rw = r[start:end]
-        gw = g[start:end]
-        bw = b[start:end]
-
-        r_mean = float(np.mean(rw)) + 1e-9
-        g_mean = float(np.mean(gw)) + 1e-9
-        b_mean = float(np.mean(bw)) + 1e-9
-
-        Rn = rw / r_mean
-        Gn = gw / g_mean
-        Bn = bw / b_mean
-
+    if nw > 0:
+        # All windows at once (was a Python loop over every start: ~19 ms per call, half the live frame budget).
+        # Same equations; only floating-point summation order differs (~1e-15 relative).
+        sw = np.lib.stride_tricks.sliding_window_view
+        rw = sw(np.asarray(r, np.float64), L)
+        gw = sw(np.asarray(g, np.float64), L)
+        bw = sw(np.asarray(b, np.float64), L)
+        Rn = rw / (rw.mean(axis=1, keepdims=True) + 1e-9)
+        Gn = gw / (gw.mean(axis=1, keepdims=True) + 1e-9)
+        Bn = bw / (bw.mean(axis=1, keepdims=True) + 1e-9)
         Xs = Gn - Bn
         Ys = -2.0 * Rn + Gn + Bn
-        alpha = (float(np.std(Xs)) + 1e-9) / (float(np.std(Ys)) + 1e-9)
-        S_win = (Xs + alpha * Ys) * hann
-
-        output[start:end] += S_win
-        weight[start:end] += hann
+        alpha = (Xs.std(axis=1, keepdims=True) + 1e-9) / (Ys.std(axis=1, keepdims=True) + 1e-9)
+        S = (Xs + alpha * Ys) * hann
+        for j in range(L):                           # overlap-add: one vector add per window OFFSET (L ~ 48), not per window
+            output[j:j + nw] += S[:, j]
+            weight[j:j + nw] += hann[j]
 
     # Normalise by accumulated Hann weight (avoids boundary ringing)
     weight = np.where(weight < 1e-9, 1.0, weight)

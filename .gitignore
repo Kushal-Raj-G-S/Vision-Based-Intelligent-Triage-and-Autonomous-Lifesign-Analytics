@@ -67,3 +67,6 @@ tools/poc_llm/_dead_models.json
 
 # MTTS-CAN experiment (Era 28): a cloned third-party repo + model weights + its own 2 GB venv. Not our code; never commit.
 tools/mtts_can/
+
+# Third-party research papers (copyrighted, large): keep local, never push
+research/**/*.pdf
