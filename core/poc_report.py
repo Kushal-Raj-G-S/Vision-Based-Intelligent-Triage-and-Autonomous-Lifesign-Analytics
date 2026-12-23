@@ -487,6 +487,18 @@ def _band(y, fs, lo, hi):
     return sp.sosfiltfilt(sp.butter(2, (lo, min(hi, 0.45 * fs)), btype="band", fs=fs, output="sos"), sp.detrend(y))
 
 
+def _count_breaths(fused, fs, hi):
+    """Breath tops, each judged against the size of the wave in the 20 s around it. Judging against the whole run let one big
+    movement (settling into the chair) hide the real breaths: 9 found instead of 26 on the 2026-12-23 run.
+    Returns (peak indices, local wave size)."""
+    from scipy import signal as sp
+    from scipy.ndimage import median_filter
+    size = 1.4826 * median_filter(np.abs(fused), size=int(20 * fs) | 1, mode="nearest")
+    size = np.maximum(size, 0.25 * np.median(size) + 1e-12)          # a silent stretch must not turn noise into breaths
+    pk, _ = sp.find_peaks(fused / size, distance=max(1, int(fs * 0.7 / hi)), prominence=0.8)
+    return pk, size
+
+
 def _anchor_line(rr):
     """When tracking (re)started. Each re-anchor (the person moved >25% of a face) throws away the breathing track so far."""
     a = np.asarray(rr.get("anchors", np.zeros((0, 5))), float).reshape(-1, 5)
@@ -673,7 +685,7 @@ def breathing_stages(tr, dirs, notes: dict) -> dict:
     axes[-1].set_xlabel("time (s)")
     fig.suptitle("Every region on the SAME scale: the body breathes, the wall should stay flat", fontsize=10)
     fig.tight_layout(); fig.savefig(d6 / "all_regions_same_scale.png", dpi=110); plt.close(fig)
-    pk, _ = sp.find_peaks(fused, distance=max(1, int(FS * 0.7 / hi)), prominence=0.5) if order else (np.array([], int), None)
+    pk, size = _count_breaths(fused, FS, hi) if order else (np.array([], int), None)
     bt = g[pk]
     ibi = np.diff(bt)
     rr_count = float(60.0 / np.median(ibi)) if len(ibi) >= 2 else None
@@ -682,6 +694,9 @@ def breathing_stages(tr, dirs, notes: dict) -> dict:
     ax[0].plot(g, fused, color="#c2255c", lw=1.3, label="fused breathing wave (all body regions)")
     ax[0].plot(bt, fused[pk], "o", color="#2b8a3e", ms=6, label=f"{len(bt)} breaths found")
     ax[0].set_ylabel("up = breathing in"); ax[0].legend(fontsize=8); ax[0].grid(alpha=.3)
+    if size is not None and np.max(np.abs(fused)) > 8 * np.median(size):             # zoom to the breaths, not to one big movement
+        top = 5 * float(np.median(size)); ax[0].set_ylim(-top, top)
+        ax[0].text(0.01, 0.04, "big body movement runs off the scale", transform=ax[0].transAxes, fontsize=8, color="#666666")
     ax[0].set_title("Every breath, counted one by one (independent of the frequency method in stage 7)", fontsize=10)
     if len(ibi):
         ax[1].plot(bt[1:], 60.0 / ibi, "o-", color="#e8590c", ms=4, lw=1)
