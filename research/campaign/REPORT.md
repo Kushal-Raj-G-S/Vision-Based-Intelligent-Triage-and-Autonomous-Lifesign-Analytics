@@ -31,7 +31,7 @@ reference is consistent the shipped error is **2.69** (label noise there about 1
 - No heart rate below 6 frames/s, and triage then forces manual review. Simulated error: 2.2 at 10 fps, 5.9 at 5, 16 at 3 (29 sessions, in-sample).
 - Access: API listens on this computer only; foreign websites and other machines refused. Before: anyone on the Wi-Fi could wipe the database.
 - RR <= 8 is no longer "normal" and needs review (ESI and priority unchanged). HRV hidden at its 100 ms ceiling.
-- Broken uploads rejected; phone layout; "server offline" alarm; clearer delete warning. 24 new tests, each failing-first where it fixes a bug.
+- Broken uploads rejected; phone layout; "server offline" alarm; clearer delete warning. 22 new tests; the bug fixes were written against tests that failed first.
 
 ## Briefing statements refuted
 3.75 is a post-hoc pick of ~22 combinations, not a clean result. Live adult breathing was never validated (one paced recording, 0.32 now).
@@ -51,7 +51,7 @@ earlier session). Two tabs pulling the video stream still share one camera: know
 `API_KEY` or `VITAL_ALLOW_LAN=1` plus `VITAL_HOST=0.0.0.0`. 5. The HR test subjects were seen in earlier eras; only B's test was virgin.
 
 ## Next experiment
-10 adults, webcam, chest-strap ECG or oximeter, paced breathing at 10/15/20/30: about 5 minutes each. It answers risks 1 and 3's data and
+10 adults, webcam, chest-strap ECG or oximeter, paced breathing at 10/15/20/30: about 5 minutes each. It addresses risk 1 and
 gives the judge adult training data.
 
 ## Confidence
