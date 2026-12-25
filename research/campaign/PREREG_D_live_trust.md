@@ -56,3 +56,7 @@ rule, so it is not evidence; MCD (109 videos), the paced recording and the shake
 ## Result D3b (2026-12-25): FAILED, not shipped. No third attempt.
 (a) paced error 0.40 -> 0.38 pass; (b) 546 freed readings, shoulder agreement 82% vs 68% pass; (c) shake still vetoed 51 / 53 / 76%: FAIL (limit 95%).
 The breathing engine is unchanged. Effect on the live run that raised the question would have been 17.1 -> 17.3/min.
+
+## Addendum 3 (2026-12-25 18:35, before any D1/D2 score exists)
+Tracker cross-validation: 1 seed per fold (as in the shipped model's own out-of-fold run) and a faster but equivalent numeric setup (TF32, fused AdamW,
+bfloat16 forward pass; same loss on a fixed test). Applied identically to all three colour versions. Reason: 93 minutes per version otherwise.
