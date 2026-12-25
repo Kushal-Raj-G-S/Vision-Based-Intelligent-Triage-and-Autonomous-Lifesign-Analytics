@@ -32,3 +32,14 @@ breathing band, at least 25% as much as the body (a wall rhythm that is far smal
 Truth: expert counts of the 255 dev children (tracks cached) and the paced adult recording. Simulated camera shake: one common sine added to every
 region of real tracks. SHIP if error of the shown readings does not get worse (upper 95% bound <= +0.20/min) AND >= 95% of the shake
 cases vetoed today stay vetoed.
+
+## Addendum 1 (2026-12-25, before any D1-D3 result)
+* D1: the cached production boxes were empty for the Haar tracker, so the production camera code is re-run on every video (its painted colour matches
+  the cache to 1e-5). Arms, folds and rule unchanged.
+* D3: the children's tracks contain no wall patch, so they cannot test a wall check. Replacement data: adult MCD webcam tracks (cached, with wall
+  patches; no breathing truth) and the paced adult recording (truth 10 then 20/min). Replacement measures: (a) paced recording: error of shown
+  readings and how many are shown; (b) MCD: left/right shoulder agreement within 2/min among readings that ONLY the current rule vetoes, compared
+  with readings never vetoed - if freed readings agree as often, they were good readings; (c) simulated camera shake added equally to every region
+  (all of those runs): share vetoed today that stays vetoed.
+  SHIP if (a) error is not worse by more than 0.2/min, (b) agreement of the freed readings is at least 80% of that of never-vetoed readings,
+  (c) >= 95% stay vetoed. Ratio 25% is fixed.
