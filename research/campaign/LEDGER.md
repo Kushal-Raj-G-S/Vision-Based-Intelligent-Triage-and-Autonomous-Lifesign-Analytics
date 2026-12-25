@@ -31,3 +31,4 @@
 | 27 | "Not sure" rule separates good from bad readings | score.py | 94% of no-pulse flagged; shown 87% at 2.84, hidden 7.05 | verified (cross-validation) |
 | 28 | Looser breathing wall check | research/rr_wall/test_wall.py | lets simulated camera shake through | rejected, twice |
 | 29 | Live webcam heart rate is accurate | - | only live recordings so far: 19-54% agreement | NOT shown; needs a reference recording |
+| 30 | Hair on the forehead raises heart-rate error | research/hr_trust/forehead.py | still videos: clear 1.84 (27 people), covered 1.79 (7 people); all 125: rank correlation 0.05, p=0.55 | not shown (few covered people) |
