@@ -1,6 +1,7 @@
 """Re-run the PRODUCTION face detection on every HR video and store the skin colour without the painted outlines (PREREG_D, D1).
-  venv/Scripts/python.exe research/hr_campaign/extract_clean.py 10    -> dataset/cache/roi_clean, roi_steady (same schema as roi, only `rgb`/`box` differ)
-The painted colour is recomputed on the way and must equal the cached one (printed as `check`)."""
+  venv/Scripts/python.exe research/hr_campaign/extract_clean.py 10    -> dataset/cache/roi_paint (today's app), roi_clean, roi_steady (same schema as roi, only `rgb`/`box` differ)
+`check` = largest difference from the ORIGINAL cache: not 0 on several UBFC-Phys videos, because the later minimum-face-size speed-up in
+core/camera.py changed some detections. So the painted arm is re-read too; all three arms share the same detections."""
 import json, os, sys, time
 from multiprocessing import Pool
 from pathlib import Path
@@ -23,20 +24,20 @@ class Steady:
         self.cx = X if self.cx is None or abs(X-self.cx) > .1*sw else self.cx+.05*(X-self.cx); self.cy = Y if self.cy is None or abs(Y-self.cy) > .1*sw else self.cy+.05*(Y-self.cy); q = self.wh
         return sum(w*rm(cv2.getRectSubPix(f, (max(2, int(round(q*ow))), max(2, int(round(q*oh)))), (self.cx+(ox+ow/2-.5)*q, self.cy+(oy+oh/2-.5)*q))) for w, (ox, oy, ow, oh) in zip(W, FR))
 def one(sid):
-    outs = [R/f"dataset/cache/roi_{k}/{sid}.npz" for k in ("clean", "steady")]
+    outs = [R/f"dataset/cache/roi_{k}/{sid}.npz" for k in ("paint", "clean", "steady")]
     if all(o.exists() for o in outs): return sid, 0, 0., 0.
     import cv2; cv2.setNumThreads(1)
     from core.camera import Camera, _robust_channel_means as rm, _POOL_WEIGHTS as W
     t0 = time.time(); z = np.load(R/f"dataset/cache/roi/{sid}.npz", allow_pickle=False); m = json.loads(str(z["meta"])); n = len(z["valid"]); rgb = z["rgb"]
     cam = Camera(source=m["video"]); cam.record_roi_parts = True; cam.video = tap = Tap(cam.video); st = Steady()
-    A = np.full((n, 3), np.nan, np.float32); S = A.copy(); B = np.full((n, 4), np.nan, np.float32); chk = 0.
+    A = np.full((n, 3), np.nan, np.float32); S = A.copy(); Q = A.copy(); B = np.full((n, 4), np.nan, np.float32); chk = 0.
     for i in range(n):
         fb, roi, _, _ = cam.get_frame()
         if fb is None: break
         if roi is None: continue
-        p = cam.last_roi_parts; B[i] = p["box"]; A[i] = sum(w*np.asarray(q) for w, q in zip(W, p["clean"]))[::-1]; S[i] = st(tap.f, p["box"], rm, W, cv2)[::-1]; chk = max(chk, float(np.abs(np.array(roi)-rgb[i]).max()))
+        p = cam.last_roi_parts; B[i] = p["box"]; A[i] = sum(w*np.asarray(q) for w, q in zip(W, p["clean"]))[::-1]; Q[i] = roi; S[i] = st(tap.f, p["box"], rm, W, cv2)[::-1]; chk = max(chk, float(np.abs(np.array(roi)-rgb[i]).max()))
     base = {k: z[k] for k in z.files}
-    for o, c in zip(outs, (A, S)):
+    for o, c in zip(outs, (Q, A, S)):
         o.parent.mkdir(exist_ok=True); d = dict(base); d["rgb"] = c; d["box"] = B; d["valid"] = np.isfinite(c).all(1); tmp = str(o)[:-4]+".tmp.npz"; np.savez_compressed(tmp, **d); os.replace(tmp, o)
     return sid, n, chk, time.time()-t0
 if __name__ == "__main__":
