@@ -153,6 +153,13 @@ Full build story, measurements and the NOT-verified list: `data/evolution/20-voi
 - **(Superseded by Era 29 motion respiration — see below.) Live RR was wrong (counted ~22, app showed 7 at 1% confidence).** RIIV locks on exposure drift near the band floor and early
   coincident readings stay in `rr_history` forever. Unfixed on purpose (one counted session cannot validate a tuning). Claim respiration
   on recorded data only (BIDMC / CapnoBase / VitalDB), never on a live webcam.
+- **Heart rate since 2026-12-25 (read `research/campaign/PREREG_D_live_trust.md`):** three files in `models/` belong together and must be swapped together:
+  `hr_selector.npz`, `hr_tracker.npz` and `hr_skin.txt` (the colour `core/camera.py` must deliver: `steady` = no outlines, smoothed box; `paint` = the old
+  outlines-in-the-average colour). Unseen people: 3.96 (paint) -> 3.38 BPM (steady), CI -1.15 to -0.09; vs the earlier shipped 3.75 the CI includes zero.
+  `hr_trust.json` = cut-offs for "not sure": with NO pulse the models still answer 84-102 BPM, so a reading is shown only if enough of the models' picks agree
+  (`HREnsembleSession.estimate()['sure']`); otherwise bpm 0 / `WEAK_PULSE` and SQI capped at 10 (manual review). `VITAL_HR_TRUST=0` turns it off. A live number
+  near 80-95 with low agreement is NOT evidence that the app works. Rebuild with `research/hr_trust/` (cv_*.py, score.py, levels.py, export_models.py).
+- **One loop reads the camera** (`web/feed.py`); pages only watch it. Do not call `generate_frames()` from a route again.
 - `core/hr_ensemble.py` (Era 22) is wired into the app; `VITAL_HR_ENSEMBLE=0` disables it. `scripts/test_hr_ensemble.py` checks parity.
 - **Proof-of-concept folders (Era 24):** every finished upload / live session builds `poc/patients/<name>/<time>_<upload|live>/` (frames, R/G/B channel
   frames + contribution graph, CHROM/POS pulse, Welch spectrum, ensemble) in a separate low-priority process (`core/poc_jobs.py` -> `core/poc_report.py`,

@@ -51,7 +51,7 @@ VITAL addresses three major limitations identified in emergency medicine literat
 # ✨ Features
 
 ## 📷 Contactless rPPG Acquisition
-* **Face and skin areas**: an OpenCV Haar cascade finds the face; the forehead and both cheeks are placed from the face box and averaged (forehead 50%, cheeks 25% each). `core/camera.py` also contains a MediaPipe face-mesh path, but the installed MediaPipe version no longer provides the interface it needs, so **the app runs on the Haar path**, and every result below was measured with it.
+* **Face and skin areas**: an OpenCV Haar cascade finds the face; the forehead and both cheeks are placed from the face box and averaged (forehead 50%, cheeks 25% each). The colour is read before any outline is drawn, from a smoothed face box, because small box jumps add noise. `core/camera.py` also contains a MediaPipe face-mesh path, but the installed MediaPipe version no longer provides the interface it needs, so **the app runs on the Haar path**, and every result below was measured with it.
 * **Environmental Guards**: Automatically measures BT.601 luminance (lux) and centroid drift (motion delta) to flag sensor noise or target motion.
 * **Skin-tone robustness — status**: CHROM's melanin-robust chrominance projection is designed to reduce (not eliminate) skin-tone sensitivity, but this project has **not yet run a stratified accuracy evaluation across skin tones** — see [Validation](#-validation) below. Treat any inclusivity claim as a design goal pending evidence, not a proven result.
 
@@ -179,7 +179,7 @@ HRV (RMSSD) and the Baevsky Stress Index are folded in as secondary, lower-weigh
 5. **Respiration via RIV Fusion (fallback, and the contact-PPG validation path)**: Extracts breathing rate from *respiratory-induced variations* measured per heartbeat — amplitude (RIAV) and baseline intensity (RIIV) — each resampled onto a uniform 4 Hz grid via cubic spline, detrended, bandpass-filtered (search band set from the current heart rate, within 6–48 breaths/min), spectrally estimated, and fused by median. Resampling to 4 Hz places Nyquist at 2 Hz, which removes the pulse by construction so it cannot contaminate the respiratory band. Beat detection for the underlying RIV series uses a filter narrowed around the currently-confirmed heart rate (not a static wide band), which prevents a heart rate's own 2nd harmonic from being double-counted as extra beats. A third RIV (beat-interval/RSA, RIFV) is extracted but deliberately excluded from fusion — measured to be near-noise on the validation dataset (see Validation section). Following Pimentel et al. (2016) and Karlen et al. (2013). This replaced a direct bandpass of the raw waveform, which validation showed had **no correlation with real respiration**.
 6. **Cubic Spline Upsampling**: Upsamples the PPG signal to 250 Hz (4 ms quantization) for high-accuracy peak timing used to calculate RMSSD HRV.
 
-7. **Heart-rate ensemble (the number the app shows)**: the CHROM and POS spectra go to two small models, a peak selector (200 decision trees that score each candidate peak) and a tracker (a small convolutional network over the last ~10 s of spectra). Each gives the median of its picks and the app shows their mean. Plain-numpy inference, `core/hr_ensemble.py`; `VITAL_HR_ENSEMBLE=0` falls back to the classical path.
+7. **Heart-rate ensemble (the number the app shows)**: the CHROM and POS spectra go to two small models, a peak selector (200 decision trees that score each candidate peak) and a tracker (a small convolutional network over the last ~10 s of spectra). Each gives the median of its picks and the app shows their mean. Plain-numpy inference, `core/hr_ensemble.py`; `VITAL_HR_ENSEMBLE=0` falls back to the classical path. When too few picks agree the app says "not sure" and shows no number (section 4b; `VITAL_HR_TRUST=0` turns the check off).
 
 **POS on its own is not used as an answer.** Its spectrum feeds the ensemble, but as a stand-alone estimator it still makes harmonic errors (see Validation, section 1).
 
@@ -301,7 +301,7 @@ The photoplethysmogram is resampled 125 Hz → 30 fps first, so the test exercis
 
 The original implementation **had no correlation with real respiration at all**. Root cause: a shared filter helper applied heart-rate band guards to every caller, silently rewriting the requested 0.10–0.50 Hz respiration band into **0.70–1.00 Hz (42–60 breaths/min)** — a filter centred on the heart-rate fundamental, *passing* the pulse rather than rejecting it. Verified directly with `sosfreqz`.
 
-The first RIV-fusion rewrite (3-channel, linear interpolation) reached session MAE 2.14 — already a large jump from non-functional. Two further, independently-verified bugs pushed it to the current 1.60: **(1)** `rr_history` was silently appending each true estimate ~15 times due to a throttle/append mismatch, letting a single wrong-but-confident reading dominate the session median purely by being duplicated more; **(2)** RIV beat detection used a static wide pulse filter that let a heart rate's 2nd harmonic through unattenuated, over-counting beats by ~55% on a synthetic case with a *known, confirmed* heart rate and *no respiration at all* — proving it wasn't respiration-specific. Also: RIFV (the RSA/beat-interval channel) was dropped from fusion after measuring it as near-noise (slope 0.09–0.14 alone, likely blunted RSA in this ICU/ventilated population), and linear interpolation between beat-spaced samples was replaced with cubic spline, which measurably reduced systematic shrinkage toward the mean (regression slope of estimate-on-truth: 0.339 → 0.541; 1.0 = unbiased). Full story with every measurement: [`data/evolution/19-respiratory-rate-ground-truth.md`](data/evolution/19-respiratory-rate-ground-truth.md).
+The first RIV-fusion rewrite (3-channel, linear interpolation) reached session MAE 2.14 — already a large jump from non-functional. Two further, independently-verified bugs pushed it to 1.60 (a later search band that follows the heart rate brought it to **0.96**, median error 0.39; the table above is from before that): **(1)** `rr_history` was silently appending each true estimate ~15 times due to a throttle/append mismatch, letting a single wrong-but-confident reading dominate the session median purely by being duplicated more; **(2)** RIV beat detection used a static wide pulse filter that let a heart rate's 2nd harmonic through unattenuated, over-counting beats by ~55% on a synthetic case with a *known, confirmed* heart rate and *no respiration at all* — proving it wasn't respiration-specific. Also: RIFV (the RSA/beat-interval channel) was dropped from fusion after measuring it as near-noise (slope 0.09–0.14 alone, likely blunted RSA in this ICU/ventilated population), and linear interpolation between beat-spaced samples was replaced with cubic spline, which measurably reduced systematic shrinkage toward the mean (regression slope of estimate-on-truth: 0.339 → 0.541; 1.0 = unbiased). Full story with every measurement: [`data/evolution/19-respiratory-rate-ground-truth.md`](data/evolution/19-respiratory-rate-ground-truth.md).
 
 **Scope limits, stated plainly:**
 - BIDMC is **contact pulse oximetry, not webcam video**. This validates the RIV extraction DSP on a clean signal. It does **not** validate the camera layer, and it says nothing about the motion engine the app now uses for breathing — that has its own webcam validation in **section 1c** below.
@@ -474,6 +474,27 @@ Adding 5 already-downloaded-but-unused UBFC-Phys subjects (46→56 people,
 56→71 sessions) *widened* the hybrid model's advantage rather than
 narrowing it — full story:
 [`data/evolution/11-more-subjects.md`](data/evolution/11-more-subjects.md).
+
+### 4b. Heart rate the app shows now: peak selector + tracker, and when it says "not sure"
+
+125 recorded videos of 75 people (UBFC-rPPG, UBFC-Phys), 8-fold cross-validation **by person**, so every number is on people the models never saw. Rules were written down before the results: [`research/campaign/PREREG_D_live_trust.md`](research/campaign/PREREG_D_live_trust.md).
+
+| | MAE | RMSE | within 5 BPM |
+| :--- | :--- | :--- | :--- |
+| Same models, colour read the old way (display outlines mixed into the skin colour) | 3.96 BPM | 7.08 | 80% |
+| **Now: no outlines, steadier face box** | **3.38 BPM** | **6.50** | **82%** |
+
+The change is -0.59 BPM (95% CI -1.15 to -0.09). The version was picked on 95 of the same 125 videos, so the true figure may be slightly higher. By condition: at rest 1.9 (UBFC-rPPG) and 3.7 (UBFC-Phys), mental arithmetic 3.9, talking 5.5.
+
+**"Not sure."** Given a signal with no pulse at all (the wall beside the person, 125 traces), the models still answer 84-102 BPM, which looks like a normal heart rate. So the app now checks how many of its own picks agree within 6 BPM. Below a cut-off taken from those walls it shows no number, asks the person to sit still, and sends the case to manual review.
+
+| Unseen people | Result |
+| :--- | :--- |
+| No-pulse signals caught | 94% |
+| Real videos still given a number | 87%, with an error of 2.84 BPM |
+| Real videos marked "not sure" | 13%, where the error would have been 7.05 BPM |
+
+**Not proven: live webcam accuracy.** All of this is recorded video with a finger sensor as reference. On a live webcam there is no referenced measurement yet; `tools/finger_hr.py` turns a phone video of a fingertip into a contact reference for that test.
 
 ### 5. Agent narration faithfulness — does the LLM layer actually do what it's told?
 

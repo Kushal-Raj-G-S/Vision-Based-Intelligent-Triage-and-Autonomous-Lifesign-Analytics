@@ -9,8 +9,9 @@ import fullspeed; fullspeed.on()
 import hr_deep4 as H4, hr_deep2 as D2
 from hr_deep import CACHE, load_truth
 dev = torch.device("cuda"); torch.set_num_threads(2); truth = load_truth(); SEEDS = 1          # one seed per fold, as in the shipped model's own out-of-fold score
-# Same recipe, ~2.5x faster on the RTX 5050 (41 -> 17 ms per step, same loss): TF32, fused AdamW, bfloat16 forward pass. Identical for every colour version.
-torch.backends.cudnn.benchmark = torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = True
+# Same recipe with faster number formats (TF32, fused AdamW, bfloat16 forward pass; same loss). Identical for every colour version. cudnn.benchmark stays off:
+# batch sizes vary here and it would re-tune at every step.
+torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = True
 _fwd, _adam = H4.SpecTracker.forward, torch.optim.AdamW
 def _fast(self, x):
     with torch.autocast("cuda", dtype=torch.bfloat16): return _fwd(self, x)

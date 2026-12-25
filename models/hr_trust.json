@@ -1,0 +1,30 @@
+{
+ "tol_bpm": 6.0,
+ "levels": [
+  [
+   600,
+   64.9
+  ],
+  [
+   900,
+   52.4
+  ],
+  [
+   1200,
+   48.1
+  ],
+  [
+   1800,
+   45.4
+  ],
+  [
+   2700,
+   41.7
+  ],
+  [
+   5400,
+   39.6
+  ]
+ ],
+ "note": "95th percentile of agreement on 125 wall traces without a pulse, colour 'steady', research/hr_trust/levels.py"
+}

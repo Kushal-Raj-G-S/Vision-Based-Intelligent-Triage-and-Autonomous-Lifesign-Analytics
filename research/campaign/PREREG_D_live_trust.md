@@ -57,6 +57,14 @@ rule, so it is not evidence; MCD (109 videos), the paced recording and the shake
 (a) paced error 0.40 -> 0.38 pass; (b) 546 freed readings, shoulder agreement 82% vs 68% pass; (c) shake still vetoed 51 / 53 / 76%: FAIL (limit 95%).
 The breathing engine is unchanged. Effect on the live run that raised the question would have been 17.1 -> 17.3/min.
 
-## Addendum 3 (2026-12-25 18:35, before any D1/D2 score exists)
+## Addendum 3 (2026-12-25 18:27, before any D1/D2 score exists)
 Tracker cross-validation: 1 seed per fold (as in the shipped model's own out-of-fold run) and a faster but equivalent numeric setup (TF32, fused AdamW,
 bfloat16 forward pass; same loss on a fixed test). Applied identically to all three colour versions. Reason: 93 minutes per version otherwise.
+
+## Results D1 and D2 (2026-12-25 19:19; full output in RESULT_D.txt)
+* D1 PASS. Session MAE on unseen people: old painted colour 3.96, clean 3.93, steady **3.38**. Steady minus painted -0.59 [-1.15, -0.09]; misses >20 BPM 5 -> 5.
+  Against the models shipped until today (3.75, older face detections) the change is -0.37 [-0.83, +0.07], i.e. NOT statistically certain.
+  Steady was picked over clean on 95 of the same 125 sessions, so 3.38 is slightly optimistic. Cross-validation, not a fresh test set.
+* D2 PASS (steady). Wall controls without any pulse: the models answer 84-102 BPM, 94% are flagged. Real sessions shown: 87%, error 2.84; hidden: 13%, error 7.05,
+  difference [+1.09, +7.18]. First 90 s only: 94% flagged, 84% shown, 3.07 vs 7.67.
+  Caution: sessions with 40-55% agreement pass the threshold but still err by about 6 BPM.

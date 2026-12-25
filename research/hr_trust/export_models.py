@@ -12,16 +12,13 @@ def selector(feat, out):
     import export_hr_selector as X
     load = X.hr_lab.load_all; X.hr_lab.load_all = lambda: load(feat); X.OUT = out/"hr_selector.npz"; X.main()
 def tracker(feat, out):
-    import numpy as np, export_hr_tracker as X
-    from core.hr_ensemble import TrackerNet, _softmax
+    import export_hr_tracker as X
     load, cache = X.H4.load_real, X.CACHE
     def real(_, truth):                                                       # load_real skips a session it cannot read; never train on fewer without noticing
         S = load(argparse.Namespace(feat=str(feat), roi=str(cache/"roi")), truth); assert len(S) == SESSIONS, f"only {len(S)} of {SESSIONS} sessions loaded"; return S
     X.H4.load_real = real; X.CACHE = out                                      # X.CACHE: where the parity file goes
     sys.argv = ["export_hr_tracker", "--seeds", str(SEEDS), "--ft-epochs", str(EPOCHS), "--out", str(out/"hr_tracker.npz")]; X.main()
-    w, z = np.load(out/"hr_tracker.npz"), np.load(out/"tracker_parity.npz"); d = max(float(np.abs(_softmax(TrackerNet(w, f"net{j}").logits(z["x"]))-_softmax(l)).max()) for j, l in enumerate(z["logits"]))
-    print(f"numpy tracker vs torch: max |softmax diff| = {d:.2e}", flush=True)
-    if not d < 2e-3: (out/"hr_tracker.npz").unlink(); raise SystemExit("MISMATCH - tracker file removed")
+    print("now run scripts/test_hr_ensemble.py in the main venv: it checks the numpy copy against torch (no scipy in this one)", flush=True)
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("model", choices=("selector", "tracker")); ap.add_argument("arm", choices=ARMS); ap.add_argument("outdir", type=Path); a = ap.parse_args()
     feat, out, skin = C/f"feat_{a.arm}", a.outdir.resolve(), a.outdir.resolve()/"hr_skin.txt"; n = sum(".tmp" not in p.name for p in feat.glob("*.npz"))

@@ -26,3 +26,8 @@
 | 22 | Frame cost not regressed | profile_live_loop.py | 18.1 ms (was about 20) | verified |
 | 23 | Calibration cannot lower HR error | research/hr_campaign/calib.py | offset +0.01, linear +0.02, isotonic +0.58 MAE | verified |
 | 24 | GPU-retrained whole-face tracker does not beat the shipped HR overall | tracker2.py + eval_round2.py | 3.97 vs 3.75, +0.22 [-0.29, +0.84] | verified (no improvement) |
+| 25 | Models answer a normal-looking heart rate when there is no pulse | research/hr_trust/score.py, RESULT_D.txt | 125 wall traces: 84-102 BPM | verified |
+| 26 | Paint-free colour from a steadier face box lowers HR error on unseen people | score.py | 3.96 -> 3.38, -0.59 [-1.15, -0.09]; vs earlier shipped 3.75: -0.37 [-0.83, +0.07] | verified (cross-validation; variant picked on 95 of the 125) |
+| 27 | "Not sure" rule separates good from bad readings | score.py | 94% of no-pulse flagged; shown 87% at 2.84, hidden 7.05 | verified (cross-validation) |
+| 28 | Looser breathing wall check | research/rr_wall/test_wall.py | lets simulated camera shake through | rejected, twice |
+| 29 | Live webcam heart rate is accurate | - | only live recordings so far: 19-54% agreement | NOT shown; needs a reference recording |
