@@ -3,7 +3,7 @@
 /* Optical bedside monitor — the staff "Vitals monitor" view, modelled on the instrument clinicians
    already read every day: dark glass, one colour per parameter, huge condensed numerals with the
    alarm limits printed beside them, a sweep trace over ECG millimetre paper, and an alarm strip
-   where *** marks a physiological alarm and INOP a technical one.
+   where *** marks a physiological alarm, INOP a technical one and TIP tells the person what to do.
 
    Nothing here decides anything clinical. Alarm messages come from the backend's own
    classifications; the printed limits mirror core/clinical.py (keep them in sync). */
@@ -38,7 +38,7 @@ export interface AlarmInput {
   hasSource?: boolean;
 }
 
-interface Alarm { level: "high" | "med" | "inop"; text: string }
+interface Alarm { level: "high" | "med" | "inop" | "tip"; text: string }
 
 export function deriveAlarms(a: AlarmInput): Alarm[] {
   const out: Alarm[] = [];
@@ -49,8 +49,9 @@ export function deriveAlarms(a: AlarmInput): Alarm[] {
   if (a.rr > 0 && rc === "TACHYPNEA") out.push({ level: "med", text: `RR ${a.rr.toFixed(0)} > ${LIMITS.RR_HI}` });
   if (a.rr > 0 && rc === "BRADYPNEA") out.push({ level: "med", text: `RR ${a.rr.toFixed(0)} LOW` });
   if (a.stress > LIMITS.STRESS_HI) out.push({ level: "med", text: `STRESS ${a.stress.toFixed(0)} > ${LIMITS.STRESS_HI}` });
-  if (a.hasSource && a.faceDetected === false) out.push({ level: "inop", text: "NO FACE IN VIEW" });
-  for (const w of a.warnings || []) out.push({ level: "inop", text: w.toUpperCase().slice(0, 48) });
+  if (a.hasSource && a.faceDetected === false) out.push({ level: "tip", text: "FACE THE CAMERA" });
+  // Only a lost camera is a technical fault; everything else is an instruction to the person being measured.
+  for (const w of a.warnings || []) out.push({ level: /^camera lost/i.test(w) ? "inop" : "tip", text: w.toUpperCase().slice(0, 48) });
   return out;
 }
 
@@ -81,7 +82,7 @@ export function MonitorBar(props: {
       <div className={`bm-alarm ${top ? top.level : "quiet"}`} role="status" aria-live="polite">
         {top ? (
           <>
-            <span className="bm-alarm-tag">{top.level === "inop" ? "INOP" : top.level === "high" ? "***" : "**"}</span>
+            <span className="bm-alarm-tag">{top.level === "inop" ? "INOP" : top.level === "tip" ? "TIP" : top.level === "high" ? "***" : "**"}</span>
             <span className="truncate">{top.text}</span>
             {more > 0 && <button className="bm-alarm-more" onClick={props.onDetails}>+{more} more</button>}
           </>

@@ -110,7 +110,7 @@ def explain(r: dict) -> dict:
         _j(f"Selector {_n(sel)} and tracker {_n(trk)} average to {_n(ens)} BPM." if sel and trk and ens else "",
            "Single dots can jump because each one sees only a few seconds. Using the median stops a few wrong jumps from deciding the answer.",
            f"On average {_n(agr, 0)}% of each model's picks lie within {_n(g('hr_agreement_tol') or 6, 0)} BPM of the answer." if agr is not None else "",
-           "That is too few to trust this number." if agr is not None and g("hr_sure") is False else "",
+           "That is low, so repeat this scan sitting still, with light on the face." if agr is not None and g("hr_sure") is False else "",
            f"Without the AI models, CHROM alone said {_n(chrom, 0)} and POS alone said {_n(pos, 0)}." if chrom and pos else ""),
         "This is the heart-rate result. It goes to the fixed-rule triage step, which sets the priority.")
     # ------------------------------------------------------------------ 5 breathing: where

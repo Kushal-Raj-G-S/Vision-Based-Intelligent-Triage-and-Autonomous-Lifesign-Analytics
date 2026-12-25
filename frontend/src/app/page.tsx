@@ -867,8 +867,8 @@ export default function Home() {
           const hrC = (metrics.classification || '').toUpperCase();
           const rrC = (metrics.rr_classification || '').toUpperCase();
           // The backend hides a heart rate its models do not agree on (bpm is 0 then); say why instead of "Searching".
-          const hrHidden = metrics.status === 'CHECKING' ? 'Checking pulse'
-            : metrics.status === 'WEAK_PULSE' || (metrics.status === 'VIDEO_ENDED' && metrics.bpm_unsure != null) ? 'Not sure - sit still' : null;
+          const hrHidden = metrics.status === 'CHECKING' ? 'Measuring'
+            : metrics.status === 'WEAK_PULSE' ? 'Measuring - sit still' : metrics.status === 'VIDEO_ENDED' && metrics.bpm_unsure != null ? 'Scan again, sitting still' : null;
           return (
           <div className="bm-root">
             <MonitorBar
@@ -911,17 +911,17 @@ export default function Home() {
                     <span className={metrics.status === 'OK' ? 'ok' : ''}>{({
                       OK: 'Signal OK',
                       CALIBRATING: `Calibrating ${metrics.calibration_progress || 0}%`,
-                      OUT_OF_RANGE: 'Reading outside 48-150 bpm',
-                      LOW_SIGNAL: 'Weak signal',
-                      CHECKING: 'Checking pulse',
-                      WEAK_PULSE: 'Pulse too weak',
-                      NO_FACE: 'No face',
+                      OUT_OF_RANGE: 'Measuring',
+                      LOW_SIGNAL: 'Measuring - sit still',
+                      CHECKING: 'Measuring',
+                      WEAK_PULSE: 'Measuring - sit still',
+                      NO_FACE: 'Face the camera',
                       WAITING: 'Waiting',
                       VIDEO_ENDED: 'Video ended',
                       DISCONNECTED: 'Disconnected',
                       IMAGE_READY: 'Still image',
                       CAMERA_LOST: 'Camera lost',
-                      TOO_SLOW: 'Camera too slow',
+                      TOO_SLOW: 'Add more light',
                     } as Record<string, string>)[metrics.status] ?? metrics.status}</span>
                     {metrics.face_detected && <span className="ok">Face locked</span>}
                     {metrics.is_live && <span className="rec">Recording</span>}
@@ -990,7 +990,7 @@ export default function Home() {
               <div className="bm-right">
                 <ParamBlock
                   tag="HR" unit="bpm" color={PARAM.hr}
-                  value={metrics.bpm > 0 ? metrics.bpm.toFixed(0) : '–?–'} hasValue={metrics.bpm > 0}
+                  value={metrics.bpm > 0 ? metrics.bpm.toFixed(0) : '– –'} hasValue={metrics.bpm > 0}
                   hi={LIMITS.HR_HI} lo={LIMITS.HR_LO}
                   status={metrics.bpm > 0 ? (hrC === 'NORMAL' ? 'Normal' : hrC === 'TACHYCARDIA' ? 'Tachycardia' : hrC === 'BRADYCARDIA' ? 'Bradycardia' : hrC.toLowerCase()) : hrHidden ?? (metrics.calibration_done ? 'Searching' : 'Calibrating')}
                   conf={metrics.bpm > 0 ? Number(metrics.confidence) || 0 : null}
@@ -1000,7 +1000,7 @@ export default function Home() {
                 />
                 <ParamBlock
                   tag="RR" unit="breaths/min" color={PARAM.rr}
-                  value={metrics.rr > 0 ? Number(metrics.rr).toFixed(0) : '–?–'} hasValue={metrics.rr > 0}
+                  value={metrics.rr > 0 ? Number(metrics.rr).toFixed(0) : '– –'} hasValue={metrics.rr > 0}
                   hi={LIMITS.RR_HI} lo={12}
                   status={metrics.rr > 0 ? (rrC === 'NORMAL' ? 'Normal' : rrC === 'TACHYPNEA' ? 'Tachypnoea' : rrC === 'BRADYPNEA' ? 'Low rate' : rrC.toLowerCase()) : 'Needs ~15 s of signal'}
                   conf={metrics.rr > 0 ? Number(metrics.rr_confidence) || 0 : null}
@@ -1011,16 +1011,16 @@ export default function Home() {
                 <div className="bm-pair">
                   <ParamBlock
                     tag="STRESS" unit="Baevsky SI" color={PARAM.stress} size="lg"
-                    value={metrics.stress_index > 0 ? Number(metrics.stress_index).toFixed(0) : '–?–'} hasValue={metrics.stress_index > 0}
+                    value={metrics.stress_index > 0 ? Number(metrics.stress_index).toFixed(0) : '– –'} hasValue={metrics.stress_index > 0}
                     hi={LIMITS.STRESS_HI} lo={null}
                     status={metrics.stress_index > LIMITS.STRESS_HI ? 'Critical' : metrics.stress_index > LIMITS.STRESS_ELEV ? 'Elevated' : metrics.stress_index > 0 ? 'Optimal' : 'Waiting'}
-                    foot={Number(metrics.hrv) > 0 ? (Number(metrics.hrv) >= 99 ? 'HRV not reliable' : `HRV ${Number(metrics.hrv).toFixed(0)} ms`) : undefined}
+                    foot={Number(metrics.hrv) > 0 ? (Number(metrics.hrv) >= 99 ? undefined : `HRV ${Number(metrics.hrv).toFixed(0)} ms`) : undefined}
                   />
                   <ParamBlock
                     tag="SQI" unit="signal quality %" color={PARAM.sqi} size="lg"
-                    value={metrics.sqi > 0 ? Number(metrics.sqi).toFixed(0) : '–?–'} hasValue={metrics.sqi > 0}
+                    value={metrics.sqi > 0 ? Number(metrics.sqi).toFixed(0) : '– –'} hasValue={metrics.sqi > 0}
                     hi={null} lo={LIMITS.SQI_MIN}
-                    status={metrics.sqi >= LIMITS.SQI_MIN ? 'Usable' : metrics.sqi > 0 ? 'Low confidence' : 'Waiting'}
+                    status={metrics.sqi >= LIMITS.SQI_MIN ? 'Usable' : metrics.sqi > 0 ? 'Low' : 'Waiting'}
                     foot={metrics.snr_db ? `SNR ${Number(metrics.snr_db).toFixed(1)} dB` : undefined}
                   />
                 </div>
@@ -1075,7 +1075,7 @@ export default function Home() {
                       <div className={`text-[9px] mt-1 font-black uppercase tracking-widest ${
                         sessionReport.vitals.classification === 'NORMAL' ? 'text-emerald-400' :
                         sessionReport.vitals.classification === 'TACHYCARDIA' ? 'text-rose-400' : 'text-cyan-400'
-                      }`}>{sessionReport.vitals.classification}</div>
+                      }`}>{sessionReport.vitals.classification === 'UNKNOWN' ? 'Scan again' : sessionReport.vitals.classification}</div>
                     </div>
                     <div className="bg-[#02040a] border border-zinc-800 rounded-xl p-3 text-center">
                       <div className="text-[9px] text-zinc-500 uppercase tracking-widest font-bold mb-1">Respiration</div>

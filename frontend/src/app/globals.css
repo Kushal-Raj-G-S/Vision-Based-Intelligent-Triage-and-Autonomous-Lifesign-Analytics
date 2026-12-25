@@ -265,6 +265,7 @@ body {
 .bm-alarm.quiet { color: var(--bm-ink-3); background: var(--bm-tone-2); font-weight: 500; }
 .bm-alarm.high { color: #fff; background: var(--bm-high); animation: bm-flash 1s steps(2, jump-none) infinite; }
 .bm-alarm.med { color: #1d1200; background: var(--bm-med); }
+.bm-alarm.tip { color: var(--bm-ink-2); background: var(--bm-tone-2); }
 .bm-alarm.inop { color: var(--bm-inop); background: color-mix(in srgb, var(--bm-inop) 13%, var(--bm-tone-1)); }
 .bm-alarm-tag { font-family: var(--bm-num); font-size: 17px; letter-spacing: 0.04em; flex: none; }
 .bm-alarm-more { margin-left: auto; flex: none; font-size: 12px; text-decoration: underline; cursor: pointer; color: inherit; }

@@ -47,6 +47,11 @@ class Trust(unittest.TestCase):
     def test_too_early_to_tell(self):
         s = self.use("pulse", {"tol_bpm": 6, "levels": [[5000, 50]]}); self.assertTrue(s.estimate()["checking"]); m = self.display(s, 75); self.assertEqual((m["bpm"], m["status"]), (0, "CHECKING")); self.assertTrue(self.triage(s)[1].needs_manual_review)
     def test_video_end_keeps_its_status(self): m = self.display(self.use("noise"), 90, ended=True); self.assertEqual((m["bpm"], m["status"], m["bpm_unsure"]), (0, "OK", 90))
+    def test_summary_card_hides_it_too(self):
+        for status, bpm, want in (("WEAK_PULSE", 0, None), ("OK", 72, 72.0)):
+            web.session.bpm_history = [72.0]*30; web.session.metrics = dict(bpm=bpm, status=status, classification="UNKNOWN" if not bpm else "NORMAL", confidence=50, rr=15, hrv=0, stress_index=0)
+            r = web.app.test_client().post("/api/generate_report").get_json()["report"]; self.assertEqual(r["vitals"]["heart_rate_avg"], want); self.assertEqual("scan again" in r["clinical_summary"], not bpm)
+        web.session.last_compiled_report = None
     def test_no_flicker(self):
         s = self.use("pulse"); need = float(np.interp(len(s.h["bpm"]), [300, 900], [60, 55])); self.assertIs(s._verdict(need-1)[0], False); self.assertIs(s._verdict(need+1)[0], False); self.assertTrue(s._verdict(need+4)[0]); self.assertTrue(s._verdict(need+1)[0]); self.assertIs(s._verdict(need-1)[0], False)
     def test_broken_file_means_off(self):

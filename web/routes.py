@@ -327,7 +327,7 @@ def _ensemble_bpm(min_selector: int = 10):
     return est['bpm']
 
 
-WEAK_PULSE = 'Pulse too weak to be sure - sit still, face the light'
+WEAK_PULSE = 'Sit still and face the light'
 
 
 def _hide_unsure_hr(bpm, ended: bool = False) -> None:
@@ -470,12 +470,12 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
             # Warnings list
             warnings = []
             if is_moving or motion_delta > 15.0:
-                warnings.append("Excessive motion — please stay still")
+                warnings.append("Please sit still")
             if roi_data is not None and (lux < 50 or lux > 210):
-                warnings.append("Poor lighting — move to better light")
+                warnings.append("Move to better light")
             rs_live = web.session.live_resampler
             if rs_live is not None and web.session.frame_count > 60 and 0 < rs_live.measured_fps < 10:
-                warnings.append(f"Camera running slowly ({rs_live.measured_fps:.0f} frames/s) — close other apps, add light")
+                warnings.append("Add more light, close other apps")
 
             results = _run_dsp(roi_data, motion_delta, elapsed)
             _poc_record(roi_data, motion_delta)
@@ -654,7 +654,7 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
                     web.session.live_fps = (n_live - 1) / (now_s - t_first)      # whole session: triage reads this
                     if (len(t_frames) - 1) / 5.0 < MIN_LIVE_FPS and web.session.metrics.get('status') != 'NO_FACE':
                         web.session.metrics.update(_BLANK, status='TOO_SLOW', warnings=[
-                            f'Camera too slow ({(len(t_frames) - 1) / 5.0:.0f}/s): heart rate hidden'])
+                            'Add more light, close other apps'])
 
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         # A live camera read already blocks until the next frame, so the extra 20 ms only lowers the real frame rate.
@@ -1261,7 +1261,10 @@ def generate_report():
         stability = metrics.get('stability_indicator', '--')
 
         # Session BPM statistics
-        if len(history) >= 2:
+        hidden = not bpm and (status in ('WEAK_PULSE', 'CHECKING') or metrics.get('bpm_unsure') is not None)      # the monitor shows no number: neither may this card
+        if hidden:
+            avg_bpm = min_bpm = max_bpm = None
+        elif len(history) >= 2:
             import statistics as _stats
             avg_bpm = round(_stats.mean(history), 1)
             min_bpm = round(min(history), 1)
@@ -1272,7 +1275,12 @@ def generate_report():
             avg_bpm = min_bpm = max_bpm = None
 
         # Clinical interpretation
-        if classification == 'NORMAL' and (rr_classification in ('NORMAL', '--')):
+        if hidden:
+            clinical_summary = (
+                f"Respiratory rate {round(float(rr), 1) if rr else '--'} br/min. "
+                f"To record the heart rate, scan again sitting still with light on the face."
+            )
+        elif classification == 'NORMAL' and (rr_classification in ('NORMAL', '--')):
             clinical_summary = (
                 f"Vitals within normal physiological range. "
                 f"Heart rate {bpm} BPM classified as {classification}. "
