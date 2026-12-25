@@ -30,6 +30,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -256,6 +258,57 @@ def _skin_mode() -> str:
 _SKIN_MODE = _skin_mode()
 
 
+class NewestFrame:
+    """A webcam that never lags: a thread keeps reading, read() hands over the newest frame and waits if it was already used.
+
+    Drivers queue frames and often ignore CAP_PROP_BUFFERSIZE. After any stall the loop then works through old frames and the
+    picture trails the person. Skipping them is harmless here: live samples are placed by time (core/live_resampler.py)."""
+
+    def __init__(self, cap):
+        self._cap, self._lock, self._new = cap, threading.Lock(), threading.Condition()
+        self._frame, self._ok, self._fresh, self._stop = None, True, False, False
+        self.stamp = 0.0                                  # time.perf_counter() when the frame last handed over arrived
+        self._stamp = 0.0
+        self._thread = threading.Thread(target=self._run, name="webcam", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop:
+            with self._lock:
+                ok, frame = self._cap.read()
+            with self._new:
+                self._ok, self._frame, self._stamp, self._fresh = ok and frame is not None, frame, time.perf_counter(), True
+                self._new.notify_all()
+            if not self._ok:
+                time.sleep(0.02)
+            time.sleep(0)                                 # let set() / get() in between two reads
+
+    def read(self, timeout: float = 5.0):
+        with self._new:
+            if not self._new.wait_for(lambda: self._fresh or self._stop, timeout) or self._stop:
+                return False, None                        # the camera hangs or was closed: the caller treats it as lost
+            self._fresh, self.stamp = False, self._stamp
+            return self._ok, self._frame
+
+    def set(self, prop, value):
+        with self._lock:
+            return self._cap.set(prop, value)
+
+    def get(self, prop):
+        with self._lock:
+            return self._cap.get(prop)
+
+    def isOpened(self):
+        return self._cap.isOpened()
+
+    def release(self):
+        self._stop = True
+        with self._new:
+            self._new.notify_all()
+        self._thread.join(3.0)                            # never close the device while a read is running
+        self._cap.release()
+
+
 class Camera:
     """
     rPPG camera module with MediaPipe Face Mesh.
@@ -359,7 +412,7 @@ class Camera:
                 ret, frame = cap.read()
                 if ret and frame is not None:
                     log.info("Successfully opened source: %s", source)
-                    self.video = cap
+                    self.video = NewestFrame(cap) if isinstance(source, int) else cap
                     self.dummy_mode = False
                     self.video_ended = False
                     self._source = source

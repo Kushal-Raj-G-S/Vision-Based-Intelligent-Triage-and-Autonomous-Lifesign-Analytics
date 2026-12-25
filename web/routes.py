@@ -474,7 +474,7 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
             if roi_data is not None and (lux < 50 or lux > 210):
                 warnings.append("Move to better light")
             rs_live = web.session.live_resampler
-            if rs_live is not None and web.session.frame_count > 60 and 0 < rs_live.measured_fps < 10:
+            if rs_live is not None and web.session.frame_count > 60 and 0 < rs_live.measured_fps < 20:
                 warnings.append("Add more light, close other apps")
 
             results = _run_dsp(roi_data, motion_delta, elapsed)

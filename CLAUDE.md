@@ -191,7 +191,9 @@ Full build story, measurements and the NOT-verified list: `data/evolution/20-voi
   say nothing about the motion engine.
 - **Era 28's "no camera signal carries breathing" is withdrawn**: its reference (RIV on UBFC's contact pulse) disagrees
   with an independent RSA estimate from the same sensor (r +0.07). UBFC and MCD-rPPG have NO usable breathing truth.
-- **Adult validation is n=1**: the user's webcam, paced 10 then 20 br/min — MAE 0.20, follows the switch; the shipped
+- **Adult validation is n=1, but broad since 2026-12-25**: 24 live parts, 8-30 br/min, depths, ramps, postures (`tools/breath_studio.py`,
+  `research/rr_adult/analyse.py`): mean error 1.01, median 0.36 over 622 shown readings, slope 1.01. A stricter gate was checked and not worth it
+  (gate 40: 0.81 but 9 points fewer readings). "Live RR stuck at 10-12" is refuted. Earlier: paced 10 then 20 br/min, MAE 0.20; the old
   RIV gave zero readings at 20. Do not quote it as population accuracy. More adult truth = more `tools/rr_recorder.py`
   sessions; score with `scripts/rr_lab_eval.py --live`. End-to-end check: `scripts/test_rr_motion_live.py` (must PASS).
 

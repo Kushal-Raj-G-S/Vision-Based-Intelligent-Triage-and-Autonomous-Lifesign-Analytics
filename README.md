@@ -317,10 +317,15 @@ The first RIV-fusion rewrite (3-channel, linear interpolation) reached session M
 | :--- | :--- | :--- |
 | Positive control: known motion added to real video | known injected rate | found down to **0.25 px** of movement; whole-frame camera shake **rejected** (`scripts/test_rr_motion_live.py`) |
 | **Adult, own webcam, paced 45 s at 10 then 45 s at 20 br/min** (`tools/rr_recorder.py --showcase`) | the pacer | **MAE 0.20 br/min**, 100% of windows within 2; per part **10.2 / 19.8**. The previous pulse-based method: 9.97 on the slow part, **no reading at all** on the fast part |
+| **Same adult, live webcam, 24 parts in 4 sessions** (`tools/breath_studio.py`): 8 to 30 breaths/min, small to deep breaths, speeding up and slowing down, sitting back, leaning, talking | the on-screen circle (and self-tapped breaths) | **median error 0.36, mean 1.01 br/min over 622 shown readings; 89% within 2**; the app follows the true rate with slope 1.01, correlation 0.92 |
 | Same recording through the real app's upload path | the pacer | live gauge 10.1–10.6, then **20.0–20.4** about 20 s after the switch |
 | Adult live session, natural breathing | breaths counted by the person | app 28.7 vs counted 25 (3.7 high); same clinical call (above the 20/min tachypnea line) |
 | 42 + 48 adults, no truth needed: do the left and right shoulder agree? | — | UBFC 79% (chance 22%), MCD-rPPG 75% (chance 19%) — a real, consistent body rhythm |
 | Children under 5, bare-chest videos counted by a two-reviewer expert panel ([Mendeley 10.17632/72dd3rkttf.2](https://doi.org/10.17632/72dd3rkttf.2)) | expert count | 77 children never used for tuning: **MAE 3.22 br/min**. A learned judge brings it to **2.31** (`core/rr_judge.py`, off unless `VITAL_RR_JUDGE=1`; it does not apply to adults on a webcam) |
+
+![True breathing rate against the live app, one adult](research/rr_adult/adult_true_vs_app.png)
+
+Weak spots in those sessions: 8 breaths/min (only two to three breaths fit into the 20 s window; few readings shown), looking around, and one final part at 20/min where all body regions agreed with each other but not with the circle, so either the engine or the person was off. All of them are included in the numbers above.
 
 **Scope limits:** the adult webcam evidence is **one person** — strong evidence the engine follows real adult breathing on this camera, not a population accuracy figure. Paced breathing is larger and more regular than natural breathing. The engine needs the head **and** shoulders in view, and the number lags ~15 s after breathing changes (20 s window). More adult recordings with counted breaths (`tools/rr_recorder.py`, scored by `scripts/rr_lab_eval.py --live`) are the way to turn n = 1 into a real figure. Full story: [`data/evolution/29-motion-respiration.md`](data/evolution/29-motion-respiration.md).
 

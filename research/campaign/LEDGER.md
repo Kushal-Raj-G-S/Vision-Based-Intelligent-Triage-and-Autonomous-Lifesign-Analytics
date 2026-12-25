@@ -32,3 +32,6 @@
 | 28 | Looser breathing wall check | research/rr_wall/test_wall.py | lets simulated camera shake through | rejected, twice |
 | 29 | Live webcam heart rate is accurate | - | only live recordings so far: 19-54% agreement | NOT shown; needs a reference recording |
 | 30 | Hair on the forehead raises heart-rate error | research/hr_trust/forehead.py | still videos: clear 1.84 (27 people), covered 1.79 (7 people); all 125: rank correlation 0.05, p=0.55 | not shown (few covered people) |
+| 31 | Live adult breathing follows the true rate | tools/breath_studio.py, research/rr_adult/analyse.py | one adult, 24 parts, 8-30/min: mean 1.01, median 0.36, 89% within 2, slope 1.01 | verified for one person |
+| 32 | "Live breathing is stuck at 10-12" | same | parts at 14 to 30 all followed | REFUTED |
+| 33 | Live heart rate in ordinary evening light (9-20 pictures/s) | skin trace of the same sessions, 17 scans of 90 s | "sure" in 3 of 17, median agreement 38% (walls without a pulse: 29%) | live heart rate still NOT shown |
