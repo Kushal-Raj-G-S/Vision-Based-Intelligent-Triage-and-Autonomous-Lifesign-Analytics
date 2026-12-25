@@ -43,3 +43,12 @@ cases vetoed today stay vetoed.
   (all of those runs): share vetoed today that stays vetoed.
   SHIP if (a) error is not worse by more than 0.2/min, (b) agreement of the freed readings is at least 80% of that of never-vetoed readings,
   (c) >= 95% stay vetoed. Ratio 25% is fixed.
+
+## Result D3 (2026-12-25): size test FAILED, not shipped
+(a) paced error 0.40 -> 0.38 pass; (b) freed readings' shoulder agreement 70% vs 68% pass; (c) shake still vetoed 92.4 / 94.2 / 93.1%, below 95%: FAIL.
+
+## Addendum 2: D3b, a second attempt (registered before running it)
+Looking at the one live run that prompted this: the wall "movement" was ~0.03 px of tracking noise on ONE side; left and right wall were uncorrelated
+(about 0). Real camera shake or exposure change moves both walls together. Rule D3b: when two wall patches exist, veto only if their in-band motion
+over the window correlates at >= 0.5; with one patch, today's rule stays. Same data, same three pass limits as D3 (a, b, c). That live run suggested the
+rule, so it is not evidence; MCD (109 videos), the paced recording and the shake simulation are. No third attempt.
