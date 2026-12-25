@@ -100,6 +100,7 @@ def get_vitals_dict(video_path: str) -> dict:
             # HR ensemble (peak selector + spectro-temporal tracker, core/hr_ensemble.py) takes priority when
             # it has enough decisions; otherwise the hybrid/classical value above stands, as before.
             ens_est = None
+            hr_sure, hr_checking, hr_agreement = None, False, None       # stay so while there is no models/hr_trust.json
             ens = getattr(web.session, 'hr_ensemble', None)
             if ens is not None:
                 ens.flush(timeout=5.0)           # let the worker drain what the video loop already queued (stays alive)
@@ -107,6 +108,8 @@ def get_vitals_dict(video_path: str) -> dict:
                 if not e['error'] and e['bpm'] is not None and e['n_selector'] >= 10:
                     ens_est = e
                     final_bpm = e['bpm']
+                if e['sure'] is not None or e['checking']:
+                    hr_sure, hr_checking, hr_agreement = e['sure'], e['checking'], round(e['agreement'], 1)
 
             # Respiratory rate gets the SAME session-level aggregation heart
             # rate already gets, and for the same reason. metrics['rr'] is the
@@ -127,6 +130,8 @@ def get_vitals_dict(video_path: str) -> dict:
             live_fps = getattr(web.session, 'live_fps', None)
             if live_fps is not None and live_fps < 6.0:        # heart rate is not trustworthy this slow: force a manual check
                 sqi = min(sqi, 10.0)
+            if hr_sure is False or hr_checking:                # nor when the models' picks do not agree on one rate
+                sqi = min(sqi, 10.0)
 
             return {
                 'success': True,
@@ -139,6 +144,8 @@ def get_vitals_dict(video_path: str) -> dict:
                 'confidence': metrics.get('confidence', 0),
                 'sqi': sqi,
                 'live_fps': live_fps,
+                'hr_sure': hr_sure,
+                'hr_agreement': hr_agreement,
                 'stability': metrics.get('stability', 0),
                 'rr': round(final_rr, 1) if final_rr else 0,
                 'rr_instantaneous': metrics.get('rr', 0),
@@ -182,6 +189,11 @@ def get_vitals_dict(video_path: str) -> dict:
         if results.get('final_bpm_ensemble') is not None:
             results.setdefault('bpm_classical', results['bpm'])
             results['bpm'] = results['final_bpm_ensemble']
+        # Same rule as the live path: a heart rate the models do not agree on forces a manual check.
+        results.setdefault('hr_sure', None)
+        results.setdefault('hr_agreement', None)
+        if results.pop('hr_checking', False) or results['hr_sure'] is False:
+            results['sqi'] = min(results['sqi'], 10.0)
         return results
     except Exception as e:
         return {

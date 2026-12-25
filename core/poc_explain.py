@@ -93,6 +93,7 @@ def explain(r: dict) -> dict:
     # ------------------------------------------------------------------ 4 ensemble
     a = "04_ensemble/"
     ns, nt = g("n_selector_decisions"), g("n_tracker_decisions")
+    agr = g("hr_agreement")
     add(a + "selector_candidates.png", "AI model 1: the peak selector", STEP,
         "Three example decisions. Each bar is one possible heart rate, its height is the score the model gave it, and green is the one it chose.",
         "The peaks from stage 3. A model of 200 small decision trees scores each peak on 29 features.",
@@ -108,6 +109,8 @@ def explain(r: dict) -> dict:
         "All the picks from the two graphs above.",
         _j(f"Selector {_n(sel)} and tracker {_n(trk)} average to {_n(ens)} BPM." if sel and trk and ens else "",
            "Single dots can jump because each one sees only a few seconds. Using the median stops a few wrong jumps from deciding the answer.",
+           f"On average {_n(agr, 0)}% of each model's picks lie within {_n(g('hr_agreement_tol') or 6, 0)} BPM of the answer." if agr is not None else "",
+           "That is too few to trust this number." if agr is not None and g("hr_sure") is False else "",
            f"Without the AI models, CHROM alone said {_n(chrom, 0)} and POS alone said {_n(pos, 0)}." if chrom and pos else ""),
         "This is the heart-rate result. It goes to the fixed-rule triage step, which sets the priority.")
     # ------------------------------------------------------------------ 5 breathing: where

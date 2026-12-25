@@ -1,6 +1,7 @@
 """PREREG_D: SpecTracker with the shipped recipe (hr_deep4.finetune, 8 epochs), 8 folds by person, 2 seeds, every pick kept. Needs the GPU venv:
   tools/gpu_lab/venv/Scripts/python.exe research/hr_trust/cv_tracker.py feat_old feat_clean feat_steady   -> dataset/cache/trust_trk_<feat>.npz"""
-import argparse, sys, time
+import argparse, subprocess, sys, time
+while subprocess.run([sys.executable, "-c", "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)"]).returncode: print("waiting for the graphics card", flush=True); time.sleep(20)
 from pathlib import Path
 import numpy as np, torch, torch.nn.functional as F
 R = Path(__file__).resolve().parents[2]; sys.path[:0] = [str(R/"scripts"), str(R/"research")]

@@ -325,6 +325,8 @@ def analyze_video_complete(video_path, process_stride: int = 1, correction_model
                 result_dict['final_bpm_ensemble'] = round(est['bpm'], 1)
                 result_dict['bpm_selector'] = None if est['selector'] is None else round(est['selector'], 1)
                 result_dict['bpm_tracker'] = None if est['tracker'] is None else round(est['tracker'], 1)
+            if est['sure'] is not None or est['checking']:        # only when models/hr_trust.json is in use
+                result_dict.update(hr_sure=est['sure'], hr_checking=est['checking'], hr_agreement=round(est['agreement'], 1))
         return result_dict
     else:
         if ensemble is not None:

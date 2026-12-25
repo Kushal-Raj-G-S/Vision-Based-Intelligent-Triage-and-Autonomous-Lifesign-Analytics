@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Flask-API%20Backend-000000?style=for-the-badge&logo=flask&logoColor=white"/>
   <img src="https://img.shields.io/badge/PostgreSQL-Neon%20DB-336791?style=for-the-badge&logo=postgresql&logoColor=white"/>
   <img src="https://img.shields.io/badge/NVIDIA%20NIM-Llama%203.3-76B900?style=for-the-badge&logo=nvidia&logoColor=white"/>
-  <img src="https://img.shields.io/badge/MediaPipe-Face%20Mesh-007acc?style=for-the-badge&logo=google&logoColor=white"/>
+  <img src="https://img.shields.io/badge/OpenCV-Face%20Detection-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white"/>
   <img src="https://img.shields.io/badge/TailwindCSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white"/>
 </p>
 
@@ -51,9 +51,8 @@ VITAL addresses three major limitations identified in emergency medicine literat
 # ✨ Features
 
 ## 📷 Contactless rPPG Acquisition
-* **Clinically-anchored landmarks**: MediaPipe 468-point Face Mesh isolates forehead (151) and malar-cheek (117/346) landmarks per R2I-rPPG (Nagar et al., 2024), with yaw-aware cheek gating. *(Previous revisions of this README referenced hairline-boundary landmarks `[10,338,297,332,284]` that were already replaced in code — this doc had drifted from the implementation; see `core/camera.py`.)*
+* **Face and skin areas**: an OpenCV Haar cascade finds the face; the forehead and both cheeks are placed from the face box and averaged (forehead 50%, cheeks 25% each). `core/camera.py` also contains a MediaPipe face-mesh path, but the installed MediaPipe version no longer provides the interface it needs, so **the app runs on the Haar path**, and every result below was measured with it.
 * **Environmental Guards**: Automatically measures BT.601 luminance (lux) and centroid drift (motion delta) to flag sensor noise or target motion.
-* **Haar Fallback**: Operates fully on Haar Cascades if MediaPipe components are missing.
 * **Skin-tone robustness — status**: CHROM's melanin-robust chrominance projection is designed to reduce (not eliminate) skin-tone sensitivity, but this project has **not yet run a stratified accuracy evaluation across skin tones** — see [Validation](#-validation) below. Treat any inclusivity claim as a design goal pending evidence, not a proven result.
 
 ## 🫁 Contactless Respiration from Body Motion
@@ -64,7 +63,7 @@ VITAL addresses three major limitations identified in emergency medicine literat
 
 ## 🧾 Proof-of-Concept Report for Every Run
 * Every finished live session and uploaded video builds `poc/patients/<name typed in the dashboard>/<time>_<live|upload>/` in a separate low-priority process: frames and colour channels, CHROM/POS pulse, frequency spectrum, the heart-rate ensemble, and **breathing from body motion** (tracked regions, each region's breathing wave against the wall, breathing spectrum, every reading over time).
-* A `report.html` walks through each stage with its pictures and a pass/warn conclusion built only from the measured numbers; optional AI-polished wording is shown only after a second model call confirms every number still matches (NeMo Guardrails, isolated environment). Face images stay local — `poc/patients/` is git-ignored.
+* A `report.html` walks through each stage with its pictures and a pass/warn conclusion built only from the measured numbers; under every picture four fixed lines say what it is, what it was made from, what it gave and what it is used for. No language model writes any of it. Face images stay local — `poc/patients/` is git-ignored.
 
 ## 🤖 Multi-Agent Triage Crew
 * **Perception Specialist Agent**: Consolidates raw telemetry from live streams or video files.
@@ -91,7 +90,7 @@ graph TD
 
     subgraph Perception["📷 Perception Layer (camera.py & rppg.py)"]
         API --> Cam[Camera Capture]
-        Cam --> ROI[Face Mesh ROI Extraction]
+        Cam --> ROI[Face Detection: forehead + cheeks]
         Cam --> Lux[Pseudo-Lux Estimation]
         Cam --> Motion[Centroid Drift Tracking]
         
@@ -99,7 +98,8 @@ graph TD
         DSP --> Normalization[RGB Temporal Normalization]
         DSP --> Projection[CHROM Projections]
         DSP --> Filtering[Butterworth Bandpass Filter]
-        DSP --> Spectral[Welch PSD Peak Finding]
+        DSP --> Spectral[Welch PSD Peaks: CHROM + POS]
+        Spectral --> Ens[Heart-rate ensemble: peak selector + tracker]
         DSP --> HRV[Cubic Spline 250Hz HRV]
         Cam --> RRMotion[Motion Respiration: shoulder/chest/head sub-pixel tracking + wall check]
         DSP --> Respiration[RIV Respiration - fallback]
@@ -175,11 +175,13 @@ HRV (RMSSD) and the Baevsky Stress Index are folded in as secondary, lower-weigh
    $$X = 3R_n - 2G_n, \quad Y = 1.5R_n + G_n - 1.5B_n$$
 3. **Adaptive Scaling (CHROM)**: 
    $$Pulse(t) = X - \left(\frac{\sigma(X)}{\sigma(Y)}\right) \cdot Y$$
-4. **Respiration from body motion (what the app uses, live and upload)**: shoulder, chest and head regions are placed from the face box and tracked as sub-pixel vertical positions by phase correlation against an 8 s keyframe (not frame-to-frame, which turns noise into drift). Wall motion is subtracted as a camera-shake reference; every second the last 30 s is turned into a spectrum (6–45 breaths/min for adults, wider for children), the body channels are fused weighted by peak sharpness, and confidence rises when the left and right shoulders agree and is vetoed when the wall shows the same rhythm. Session value = median of confident readings; the live gauge follows the last few readings. `core/rr_motion.py`.
-5. **Respiration via RIV Fusion (fallback, and the contact-PPG validation path)**: Extracts breathing rate from *respiratory-induced variations* measured per heartbeat — amplitude (RIAV) and baseline intensity (RIIV) — each resampled onto a uniform 4 Hz grid via cubic spline, detrended, bandpass-filtered (0.10–0.50 Hz / 6–30 breaths/min), spectrally estimated, and fused by median. Resampling to 4 Hz places Nyquist at 2 Hz, which removes the pulse by construction so it cannot contaminate the respiratory band. Beat detection for the underlying RIV series uses a filter narrowed around the currently-confirmed heart rate (not a static wide band), which prevents a heart rate's own 2nd harmonic from being double-counted as extra beats. A third RIV (beat-interval/RSA, RIFV) is extracted but deliberately excluded from fusion — measured to be near-noise on the validation dataset (see Validation section). Following Pimentel et al. (2016) and Karlen et al. (2013). This replaced a direct bandpass of the raw waveform, which validation showed had **no correlation with real respiration**.
+4. **Respiration from body motion (what the app uses, live and upload)**: shoulder, chest and head regions are placed from the face box and tracked as sub-pixel vertical positions by phase correlation against an 8 s keyframe (not frame-to-frame, which turns noise into drift). Wall motion is subtracted as a camera-shake reference; every second the last 20 s is turned into a spectrum (6–45 breaths/min for adults, wider for children), the body channels are fused weighted by peak sharpness, and confidence rises when the left and right shoulders agree and is vetoed when the wall shows the same rhythm. Session value = median of confident readings; the live gauge follows the last few readings. `core/rr_motion.py`.
+5. **Respiration via RIV Fusion (fallback, and the contact-PPG validation path)**: Extracts breathing rate from *respiratory-induced variations* measured per heartbeat — amplitude (RIAV) and baseline intensity (RIIV) — each resampled onto a uniform 4 Hz grid via cubic spline, detrended, bandpass-filtered (search band set from the current heart rate, within 6–48 breaths/min), spectrally estimated, and fused by median. Resampling to 4 Hz places Nyquist at 2 Hz, which removes the pulse by construction so it cannot contaminate the respiratory band. Beat detection for the underlying RIV series uses a filter narrowed around the currently-confirmed heart rate (not a static wide band), which prevents a heart rate's own 2nd harmonic from being double-counted as extra beats. A third RIV (beat-interval/RSA, RIFV) is extracted but deliberately excluded from fusion — measured to be near-noise on the validation dataset (see Validation section). Following Pimentel et al. (2016) and Karlen et al. (2013). This replaced a direct bandpass of the raw waveform, which validation showed had **no correlation with real respiration**.
 6. **Cubic Spline Upsampling**: Upsamples the PPG signal to 250 Hz (4 ms quantization) for high-accuracy peak timing used to calculate RMSSD HRV.
 
-**POS algorithm — present but not currently wired into the live product.** `core/rppg.py` also implements POS (Wang et al., 2017) as a hot-swappable alternative projection, but every instantiation site in this codebase (`web/__init__.py`, `web/routes.py`, `scripts/analyze_video.py`) constructs `AdvancedRPPG` with the default `algorithm="CHROM"` — there is no API route or UI control that switches it. Validating it (see below) surfaced a real accuracy issue, which is why it stays opt-in rather than default.
+7. **Heart-rate ensemble (the number the app shows)**: the CHROM and POS spectra go to two small models, a peak selector (200 decision trees that score each candidate peak) and a tracker (a small convolutional network over the last ~10 s of spectra). Each gives the median of its picks and the app shows their mean. Plain-numpy inference, `core/hr_ensemble.py`; `VITAL_HR_ENSEMBLE=0` falls back to the classical path.
+
+**POS on its own is not used as an answer.** Its spectrum feeds the ensemble, but as a stand-alone estimator it still makes harmonic errors (see Validation, section 1).
 
 ---
 
@@ -200,8 +202,8 @@ Make sure you have Python 3.9+ and Node.js v18+ installed.
 ### 1. Backend Server Setup
 ```bash
 # Clone the repository
-git clone https://github.com/User-s22/Opti-Screen.git
-cd Opti-Screen
+git clone https://github.com/Kushal-Raj-G-S/Vision-Based-Intelligent-Triage-and-Autonomous-Lifesign-Analytics.git
+cd Vision-Based-Intelligent-Triage-and-Autonomous-Lifesign-Analytics
 
 # Setup virtual environment
 python -m venv venv
@@ -305,7 +307,7 @@ The first RIV-fusion rewrite (3-channel, linear interpolation) reached session M
 - BIDMC is **contact pulse oximetry, not webcam video**. This validates the RIV extraction DSP on a clean signal. It does **not** validate the camera layer, and it says nothing about the motion engine the app now uses for breathing — that has its own webcam validation in **section 1c** below.
 - **The estimator still systematically shrinks toward the population mode** (~17–18 br/min) rather than tracking the true rate — improved but not solved. This biases toward under-reading high RR, the clinically unsafe direction, since the tachypnea threshold is 20 br/min and a suppressed tachypnea also suppresses the Compensated Shock interaction term. The dominant remaining cause is unresolved — gate selection, search-band width, and Welch sub-windowing were all tested as explanations and refuted.
 - A handful of individual recordings (`bidmc_32`, `bidmc_33`, `bidmc_36`, `bidmc_43`) remain large outliers (6–16 br/min session error) even after all fixes.
-- Synthetic RR MAE (~6.7–6.9 br/min) is **worse** than the real-data figure — unresolved, and reported rather than hidden.
+- Synthetic RR MAE (~4.4 br/min) is **worse** than the real-data figure — unresolved, and reported rather than hidden.
 
 ### 1c. Webcam respiration from body motion — what the app uses now
 
@@ -318,11 +320,14 @@ The first RIV-fusion rewrite (3-channel, linear interpolation) reached session M
 | Same recording through the real app's upload path | the pacer | live gauge 10.1–10.6, then **20.0–20.4** about 20 s after the switch |
 | Adult live session, natural breathing | breaths counted by the person | app 28.7 vs counted 25 (3.7 high); same clinical call (above the 20/min tachypnea line) |
 | 42 + 48 adults, no truth needed: do the left and right shoulder agree? | — | UBFC 79% (chance 22%), MCD-rPPG 75% (chance 19%) — a real, consistent body rhythm |
-| Children under 5, 332 videos counted by a two-reviewer expert panel ([Mendeley 10.17632/72dd3rkttf.2](https://doi.org/10.17632/72dd3rkttf.2)) | expert count | first 15 (settings chosen on them, optimistic): MAE 2.77, r = +0.94, WHO fast-breathing 3 of 4; held-out run pre-registered in `data/evolution/29-rr-preregistration.md` |
+| Children under 5, bare-chest videos counted by a two-reviewer expert panel ([Mendeley 10.17632/72dd3rkttf.2](https://doi.org/10.17632/72dd3rkttf.2)) | expert count | 77 children never used for tuning: **MAE 3.22 br/min**. A learned judge brings it to **2.31** (`core/rr_judge.py`, off unless `VITAL_RR_JUDGE=1`; it does not apply to adults on a webcam) |
 
-**Scope limits:** the adult webcam evidence is **one person** — strong evidence the engine follows real adult breathing on this camera, not a population accuracy figure. Paced breathing is larger and more regular than natural breathing. The engine needs the head **and** shoulders in view, and the number lags ~20 s after breathing changes (30 s window). More adult recordings with counted breaths (`tools/rr_recorder.py`, scored by `scripts/rr_lab_eval.py --live`) are the way to turn n = 1 into a real figure. Full story: [`data/evolution/29-motion-respiration.md`](data/evolution/29-motion-respiration.md).
+**Scope limits:** the adult webcam evidence is **one person** — strong evidence the engine follows real adult breathing on this camera, not a population accuracy figure. Paced breathing is larger and more regular than natural breathing. The engine needs the head **and** shoulders in view, and the number lags ~15 s after breathing changes (20 s window). More adult recordings with counted breaths (`tools/rr_recorder.py`, scored by `scripts/rr_lab_eval.py --live`) are the way to turn n = 1 into a real figure. Full story: [`data/evolution/29-motion-respiration.md`](data/evolution/29-motion-respiration.md).
 
-### 2. Real video validation — 56 real sessions across three independent datasets
+### 2. Classical signal processing alone, on real video (history: superseded by section 4b)
+
+> These are the results **before** the learned models. They are kept because they explain which bugs were found and how. The app's current heart-rate result is in **section 4b**.
+
 This repository does not ship with dataset video data — each requires either a public-link download or a manual access request (see below). `scripts/build_manifest.py` turns a downloaded folder tree into a manifest automatically, handling three different ground-truth formats (UBFC-rPPG's `gtdump.xmp`/`ground_truth.txt`, and UBFC-Phys's raw BVP waveform, peak-detected into a BPM via `bpm_from_waveform()`):
 
 ```bash
@@ -330,7 +335,7 @@ python scripts/build_manifest.py path/to/downloaded/data/ --out manifest.csv
 python scripts/validate_dataset.py --manifest manifest.csv --skip-synthetic
 ```
 
-**Real measured results, 56 real sessions** — full pipeline (camera → MediaPipe face mesh → CHROM → adaptive filter), not the synthetic signal above:
+**Real measured results, 56 real sessions** — full classical pipeline (camera → Haar face detection → CHROM → adaptive filter), not the synthetic signal above:
 
 | Source | Sessions | Notes |
 | :--- | :--- | :--- |
@@ -341,7 +346,7 @@ python scripts/validate_dataset.py --manifest manifest.csv --skip-synthetic
 | :--- | :--- |
 | Overall MAE | **8.4 BPM** (n=56) |
 | Overall RMSE | 15.6 BPM |
-| Status | CONSUMER GRADE overall (MAE ≥ 8 BPM) — **UBFC-rPPG subset alone (n=41) is 7.4 BPM, crossing into RESEARCH GRADE** |
+| UBFC-rPPG subset alone (n=41) | 7.4 BPM |
 
 **Stratified by condition:**
 
@@ -387,7 +392,7 @@ Combined effect of all three fixes across all 56 sessions: **MAE 17.4 → 11.4 �
 No skin-tone stratification exists yet — none of the three datasets used ship per-subject Fitzpatrick metadata (rPPG-10 does, but see below for why it can't run through this pipeline). The Fitzpatrick-inclusivity design goal stated earlier in this README remains unvalidated, not disproven — it just hasn't been tested.
 
 ### 3. DSP-core-only validation (rPPG-10) — a different, narrower test
-[rPPG-10](https://data.mendeley.com/datasets/bx8982xgwt/1) (Mendeley, direct download, no request) ships pre-cropped 64×64 forehead/cheek patches, not full-face frames — MediaPipe's face mesh cannot find a face in these, so this dataset **cannot run through the standard camera+face-detection pipeline above**. `scripts/validate_cropped_roi.py` bypasses face detection entirely (each frame IS already the ROI, spatially averaged directly into `AdvancedRPPG`) to test the DSP core alone against real camera footage and real ECG-derived ground truth (`bpm_from_waveform()` again, this time on a 1000 Hz ECG signal):
+[rPPG-10](https://data.mendeley.com/datasets/bx8982xgwt/1) (Mendeley, direct download, no request) ships pre-cropped 64×64 forehead/cheek patches, not full-face frames — a face detector cannot find a face in these, so this dataset **cannot run through the standard camera+face-detection pipeline above**. `scripts/validate_cropped_roi.py` bypasses face detection entirely (each frame IS already the ROI, spatially averaged directly into `AdvancedRPPG`) to test the DSP core alone against real camera footage and real ECG-derived ground truth (`bpm_from_waveform()` again, this time on a 1000 Hz ECG signal):
 
 ```bash
 python scripts/validate_cropped_roi.py path/to/extracted/Dataset_rPPG-10
@@ -402,7 +407,7 @@ Worse than the full-pipeline number above, on lower-resolution, more heavily com
 
 **Performance note**: these are 10-minute clips (18,000 frames); the DSP core originally re-ran a full Welch FFT + cubic-spline HRV fit on every single frame, which took over 13 minutes with zero results for even one subject. `analyze_video_complete()` and the cropped-ROI script now support a `process_stride` (skip N-1 of every N expensive recomputations while still buffering every frame) — cut this specific run from an hours-long trajectory to ~10 minutes total. The live product path keeps `process_stride=1` (unchanged, real-time frame-by-frame updates); only batch validation over long clips uses a higher stride.
 
-### 4. Hybrid classical-DSP + ML correction layer
+### 4. Hybrid classical-DSP + ML correction layer (history: now only the fallback)
 
 Sections 1-3 above are all pure classical signal processing (CHROM/POS) —
 fixed equations, no learning. `scripts/build_ml_dataset.py`,
@@ -504,8 +509,9 @@ For the complete, chronological story of every bug found and every fix attempted
 # 🔒 Security Notes
 
 * **CORS** is restricted to an explicit origin allowlist (`CORS_ORIGINS` env var, defaults to the local Next.js dev server) — previously `origins: "*"` allowed any website to call this API from a browser.
-* **`DELETE /api/triage_queue`** (wipes every patient record, irreversible) is gated behind an `X-API-Key` header when `API_KEY` is set in `.env`. Unset by default so local development is unaffected — set it before exposing this beyond localhost.
-* No other endpoints have authentication. This is a research/demo system, not a HIPAA-compliant deployment — treat it accordingly if extending it.
+* **The API answers this computer only.** The server listens on `127.0.0.1`; requests from other machines, other websites (foreign `Origin`) or unknown host names are refused (`web/access.py`). Only the token-only waiting-room endpoints are public. `API_KEY`, `VITAL_ALLOW_LAN=1` and `VITAL_HOST` open it up deliberately.
+* **`DELETE /api/triage_queue`** (wipes every patient record, irreversible) additionally needs the `X-API-Key` header when `API_KEY` is set in `.env`.
+* There are no user accounts or roles. This is a research/demo system, not a HIPAA-compliant deployment.
 
 ---
 

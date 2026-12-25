@@ -35,6 +35,7 @@ interface CameraDevice {
 
 interface Metrics {
   bpm: number;
+  bpm_unsure?: number | null;
   confidence: number;
   status: string;
   snr_db: number;
@@ -865,6 +866,9 @@ export default function Home() {
           if (!backendOnline) alarms.unshift({ level: 'inop', text: 'SERVER OFFLINE - NOT MONITORING' });
           const hrC = (metrics.classification || '').toUpperCase();
           const rrC = (metrics.rr_classification || '').toUpperCase();
+          // The backend hides a heart rate its models do not agree on (bpm is 0 then); say why instead of "Searching".
+          const hrHidden = metrics.status === 'CHECKING' ? 'Checking pulse'
+            : metrics.status === 'WEAK_PULSE' || (metrics.status === 'VIDEO_ENDED' && metrics.bpm_unsure != null) ? 'Not sure - sit still' : null;
           return (
           <div className="bm-root">
             <MonitorBar
@@ -909,6 +913,8 @@ export default function Home() {
                       CALIBRATING: `Calibrating ${metrics.calibration_progress || 0}%`,
                       OUT_OF_RANGE: 'Reading outside 48-150 bpm',
                       LOW_SIGNAL: 'Weak signal',
+                      CHECKING: 'Checking pulse',
+                      WEAK_PULSE: 'Pulse too weak',
                       NO_FACE: 'No face',
                       WAITING: 'Waiting',
                       VIDEO_ENDED: 'Video ended',
@@ -986,7 +992,7 @@ export default function Home() {
                   tag="HR" unit="bpm" color={PARAM.hr}
                   value={metrics.bpm > 0 ? metrics.bpm.toFixed(0) : '–?–'} hasValue={metrics.bpm > 0}
                   hi={LIMITS.HR_HI} lo={LIMITS.HR_LO}
-                  status={metrics.bpm > 0 ? (hrC === 'NORMAL' ? 'Normal' : hrC === 'TACHYCARDIA' ? 'Tachycardia' : hrC === 'BRADYCARDIA' ? 'Bradycardia' : hrC.toLowerCase()) : (metrics.calibration_done ? 'Searching' : 'Calibrating')}
+                  status={metrics.bpm > 0 ? (hrC === 'NORMAL' ? 'Normal' : hrC === 'TACHYCARDIA' ? 'Tachycardia' : hrC === 'BRADYCARDIA' ? 'Bradycardia' : hrC.toLowerCase()) : hrHidden ?? (metrics.calibration_done ? 'Searching' : 'Calibrating')}
                   conf={metrics.bpm > 0 ? Number(metrics.confidence) || 0 : null}
                   alarm={metrics.bpm > 0 && (hrC === 'TACHYCARDIA' || hrC === 'BRADYCARDIA')}
                   pulseSec={metrics.bpm > 0 ? 60 / metrics.bpm : undefined}

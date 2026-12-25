@@ -28,7 +28,9 @@ Key upgrades vs. previous version
 from __future__ import annotations
 
 import logging
+import os
 import sys
+from pathlib import Path
 from typing import Optional
 
 import cv2
@@ -219,6 +221,41 @@ _CK_ROI_W_FACTOR = 0.55   # cheek width
 _CK_ROI_H_FACTOR = 0.45   # cheek height
 
 
+# ── Haar-mode skin colour ─────────────────────────────────────────────────────
+#
+#   paint   average the patches AFTER the display outlines are drawn on them (paint is mixed into the colour)
+#   clean   the same patches, averaged before anything is drawn
+#   steady  no paint, a smooth sub-pixel box centre and a held box size (_steady_means)
+#
+# The heart-rate models must be trained on the colour they are fed, so models/hr_skin.txt travels with them and names
+# their version. No file = today's models = paint. VITAL_SKIN overrides the file (research/tests only).
+# Read once at import, like the models the app loads at startup: swapping the files needs an app restart.
+_SKIN_MODES = ("paint", "clean", "steady")
+_SKIN_FILE = Path(__file__).resolve().parent.parent / "models" / "hr_skin.txt"
+
+# Forehead, left cheek, right cheek as (x, y, width, height) fractions of the Haar face box.
+_HAAR_PATCHES = ((0.25, 0.05, 0.50, 0.20), (0.15, 0.45, 0.30, 0.20), (0.55, 0.45, 0.30, 0.20))
+
+# "steady" constants, fixed in research/campaign/PREREG_D_live_trust.md. Retrain the models if you change them.
+_STEADY_ALPHA = 0.05   # smoothing of the box centre
+_STEADY_SIZE  = 0.08   # keep the box size until the face width changes by more than this
+_STEADY_SNAP  = 0.10   # jump to the new centre when it is off by more than this share of the face width
+
+
+def _skin_mode() -> str:
+    mode = os.environ.get("VITAL_SKIN", "").strip().lower()
+    if mode in _SKIN_MODES:
+        return mode
+    try:
+        mode = _SKIN_FILE.read_text(encoding="utf-8").strip().lower()
+    except (OSError, UnicodeDecodeError):
+        return "paint"
+    return mode if mode in _SKIN_MODES else "paint"
+
+
+_SKIN_MODE = _skin_mode()
+
+
 class Camera:
     """
     rPPG camera module with MediaPipe Face Mesh.
@@ -245,6 +282,8 @@ class Camera:
         self.last_x = self.last_y = self.last_w = self.last_h = 0
         self.alpha = 0.2
         self.is_moving = False
+        self.skin_mode = _SKIN_MODE
+        self._steady: Optional[tuple] = None   # (centre x, centre y, size) of the "steady" box
 
         # Smoothed face box of the most recent frame, in pixels, plus the frame
         # size: (x, y, w, h, frame_w, frame_h). None whenever no face was found
@@ -252,8 +291,8 @@ class Camera:
         # "move closer / left / right" guidance; display-only, never feeds the
         # rPPG signal.
         self.last_face_box: Optional[tuple] = None
-        # Research hook (scripts/build_roi_cache.py). When True, _extract_roi_mediapipe also stores per-ROI colour
-        # means (as used, and before the debug outline is drawn) in `last_roi_parts`. Off = zero extra work.
+        # Research hook (scripts/build_roi_cache.py). When True, the ROI extraction also stores per-ROI colour
+        # means ("prod" = as used, "clean" = before the debug outline is drawn) in `last_roi_parts`. Off = zero extra work.
         self.record_roi_parts = False
         self.last_roi_parts: Optional[dict] = None
         # Proof-of-concept hook (core/poc_jobs.py): keep a copy of the last raw frame (taken BEFORE any overlay is drawn). Off = zero extra work.
@@ -281,7 +320,6 @@ class Camera:
             log.info("MediaPipe Face Mesh initialised (landmarks: FH=%d LC=%d RC=%d)",
                      _LM_FOREHEAD, _LM_LEFT_CHEEK, _LM_RIGHT_CHEEK)
         else:
-            import os
             cascade_path = "haarcascade_frontalface_default.xml"
             if not os.path.exists(cascade_path):
                 cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -290,7 +328,7 @@ class Camera:
                 log.error("Haar cascade failed to load!")
                 self.face_cascade = None
             else:
-                log.info("Haar Cascade loaded: %s", cascade_path)
+                log.info("Haar Cascade loaded: %s (skin colour: %s)", cascade_path, self.skin_mode)
 
         if source is not None:
             self._open_source(source)
@@ -390,6 +428,7 @@ class Camera:
         self._source = None
         self._prev_cx = self._prev_cy = None
         self.last_x = self.last_y = self.last_w = self.last_h = 0
+        self._steady = None
 
     def release(self) -> None:
         """Release all hardware and detector resources."""
@@ -678,19 +717,24 @@ class Camera:
                 rh = min(int(sh * oh_frac), fr.shape[0] - y1)
                 return x1, y1, rw, rh
 
-            fh_x, fh_y, fh_w, fh_h = _roi(0.25, 0.05, 0.50, 0.20)
-            lc_x, lc_y, lc_w, lc_h = _roi(0.15, 0.45, 0.30, 0.20)
-            rc_x, rc_y, rc_w, rc_h = _roi(0.55, 0.45, 0.30, 0.20)
+            fh_x, fh_y, fh_w, fh_h = _roi(*_HAAR_PATCHES[0])
+            lc_x, lc_y, lc_w, lc_h = _roi(*_HAAR_PATCHES[1])
+            rc_x, rc_y, rc_w, rc_h = _roi(*_HAAR_PATCHES[2])
 
-            _clean = None
-            if self.record_roi_parts:
-                # research hook: colour means BEFORE the debug outlines below are drawn onto the ROI borders
-                try:
-                    _clean = (_robust_channel_means(frame[fh_y:fh_y + fh_h, fh_x:fh_x + fh_w]),
-                              _robust_channel_means(frame[lc_y:lc_y + lc_h, lc_x:lc_x + lc_w]),
-                              _robust_channel_means(frame[rc_y:rc_y + rc_h, rc_x:rc_x + rc_w]))
-                except Exception:
-                    _clean = None
+            # Views into the frame: unpainted here, painted once the outlines below are drawn.
+            fh_roi = frame[fh_y:fh_y + fh_h, fh_x:fh_x + fh_w]
+            lc_roi = frame[lc_y:lc_y + lc_h, lc_x:lc_x + lc_w]
+            rc_roi = frame[rc_y:rc_y + rc_h, rc_x:rc_x + rc_w]
+            empty = fh_roi.size == 0 or lc_roi.size == 0 or rc_roi.size == 0
+
+            _clean = means = None                      # means = what the pulse signal uses; None = the painted patches
+            if not empty:
+                if self.record_roi_parts or self.skin_mode == "clean":
+                    _clean = tuple(_robust_channel_means(p) for p in (fh_roi, lc_roi, rc_roi))
+                if self.skin_mode == "clean":
+                    means = _clean
+                elif self.skin_mode == "steady":
+                    means = self._steady_means(frame, sx, sy, sw, sh)
 
             cv2.rectangle(frame, (sx, sy), (sx + sw, sy + sh), (0, 255, 0), 1)
             cv2.rectangle(frame, (fh_x, fh_y), (fh_x + fh_w, fh_y + fh_h), (255, 80, 0), 2)
@@ -703,23 +747,19 @@ class Camera:
             cv2.putText(frame, "R CHEEK", (rc_x, rc_y - 6),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 220, 220), 1)
 
-            fh_roi = frame[fh_y:fh_y + fh_h, fh_x:fh_x + fh_w]
-            lc_roi = frame[lc_y:lc_y + lc_h, lc_x:lc_x + lc_w]
-            rc_roi = frame[rc_y:rc_y + rc_h, rc_x:rc_x + rc_w]
-
-            if fh_roi.size == 0 or lc_roi.size == 0 or rc_roi.size == 0:
+            if empty:
                 return None, None, motion_delta
 
-            fh_bgr = _robust_channel_means(fh_roi)
-            lc_bgr = _robust_channel_means(lc_roi)
-            rc_bgr = _robust_channel_means(rc_roi)
+            if means is None:
+                means = tuple(_robust_channel_means(p) for p in (fh_roi, lc_roi, rc_roi))
+            fh_bgr, lc_bgr, rc_bgr = means
 
             w_fh, w_lc, w_rc = _POOL_WEIGHTS
             b = w_fh * fh_bgr[0] + w_lc * lc_bgr[0] + w_rc * rc_bgr[0]
             g = w_fh * fh_bgr[1] + w_lc * lc_bgr[1] + w_rc * rc_bgr[1]
             r = w_fh * fh_bgr[2] + w_lc * lc_bgr[2] + w_rc * rc_bgr[2]
 
-            if self.record_roi_parts and _clean is not None:
+            if self.record_roi_parts:
                 self.last_roi_parts = {"prod": (fh_bgr, lc_bgr, rc_bgr), "clean": _clean, "mouth_open": float("nan"),
                                        "iod": float("nan"), "norm_iod": float("nan"),
                                        "box": (sx, sy, sx + sw, sy + sh), "turned": (False, False)}
@@ -728,6 +768,24 @@ class Camera:
         except Exception as exc:
             log.error("Error in Haar ROI extraction: %s", exc)
             return None, None, 0.0
+
+    def _steady_means(self, frame, sx, sy, sw, sh):
+        """Patch means for the "steady" skin mode. Call it before anything is drawn on the frame.
+
+        Same maths as class Steady in research/hr_campaign/extract_clean.py, which made the training colour
+        (tests/test_skin_modes.py checks that the two agree)."""
+        x, y = sx + sw / 2, sy + sh / 2
+        cx, cy, size = self._steady or (x, y, float(sw))
+        if abs(sw - size) > _STEADY_SIZE * size:
+            size = float(sw)
+        cx = x if abs(x - cx) > _STEADY_SNAP * sw else cx + _STEADY_ALPHA * (x - cx)
+        cy = y if abs(y - cy) > _STEADY_SNAP * sw else cy + _STEADY_ALPHA * (y - cy)
+        self._steady = (cx, cy, size)
+        return tuple(
+            _robust_channel_means(cv2.getRectSubPix(
+                frame, (max(2, int(round(size * ow))), max(2, int(round(size * oh)))),
+                (cx + (ox + ow / 2 - 0.5) * size, cy + (oy + oh / 2 - 0.5) * size)))
+            for ox, oy, ow, oh in _HAAR_PATCHES)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

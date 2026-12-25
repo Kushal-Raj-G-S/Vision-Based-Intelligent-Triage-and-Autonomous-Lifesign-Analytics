@@ -21,6 +21,7 @@ app behaves exactly as before.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -45,6 +46,8 @@ TRK_START = 150                                        # tracker needs ~5 s of c
 TRK_STEPS, TRK_SPACING = 11, 30                        # 11 spectra, 30 cycles (~1 s) apart
 ROLL = 30
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
+TRUST_FILE = "hr_trust.json"                           # how much agreement a reading needs to be shown; missing = never checked
+TRUST_HYST = 3.0                                       # percent a hidden reading must beat its level by before it is shown again
 
 
 def iqr_median(x) -> float:
@@ -59,6 +62,15 @@ def iqr_median(x) -> float:
         if len(keep):
             x = keep
     return float(np.median(x))
+
+
+def agreement(sel, trk, bpm, tol: float = 6.0) -> float:
+    """Percent of each model's own picks within `tol` BPM of the answer, averaged over the models with >= 3 picks. A real
+    pulse gives nearly the same pick every time; noise gives scattered picks whose median still looks like a heart rate."""
+    if bpm is None:
+        return 0.0
+    shares = [100.0 * float(np.mean(np.abs(np.asarray(p, float) - bpm) <= tol)) for p in (sel, trk) if len(p) >= 3]
+    return float(np.mean(shares)) if shares else 0.0
 
 
 # ── selector: exported gradient-boosted trees ───────────────────────────────────────────────────────────────────────
@@ -141,11 +153,29 @@ def _softmax(z):
 
 
 class Models:
-    def __init__(self, selector: TreeEnsemble, trackers: list):
-        self.selector, self.trackers = selector, trackers
+    def __init__(self, selector: TreeEnsemble, trackers: list, trust: Optional[dict] = None):
+        self.selector, self.trackers, self.trust = selector, trackers, trust
 
     def tracker_posterior(self, x) -> np.ndarray:
         return sum(_softmax(t.logits(x)) for t in self.trackers) / len(self.trackers)
+
+
+def load_trust(path: Path) -> Optional[dict]:
+    """The agreement a reading needs, by length of signal: {"tol_bpm": 6.0, "levels": [[cycles, percent], ...]}.
+    None (file missing / broken, or VITAL_HR_TRUST=0) switches the check off: every reading is shown, as before."""
+    if os.environ.get("VITAL_HR_TRUST", "1").strip().lower() in ("0", "false", "off", "no") or not path.is_file():
+        return None
+    try:
+        z = json.loads(path.read_text(encoding="utf-8-sig"))
+        tol, lv = float(z["tol_bpm"]), np.array(z["levels"], float)
+        if lv.ndim != 2 or lv.shape[1] != 2 or not np.all(np.isfinite(lv)) or np.any(np.diff(lv[:, 0]) <= 0) \
+                or lv[:, 1].min() < 0 or lv[:, 1].max() > 100 or not 0 < tol < 60:
+            raise ValueError("levels must be [cycles, percent] pairs in order of cycles")
+        log.info("HR trust levels loaded: %s", lv.tolist())
+        return {"tol": tol, "cycles": lv[:, 0], "percent": lv[:, 1]}
+    except Exception as exc:                                  # noqa: BLE001
+        log.warning("%s unusable (%s: %s): readings are NOT checked for agreement", path.name, type(exc).__name__, exc)
+        return None
 
 
 def load_models(model_dir: Optional[Path] = None) -> Optional[Models]:
@@ -159,7 +189,7 @@ def load_models(model_dir: Optional[Path] = None) -> Optional[Models]:
         zt = np.load(d / "hr_tracker.npz", allow_pickle=False)
         nets = [TrackerNet(zt, f"net{j}") for j in range(int(zt["n_nets"]))]
         log.info("HR ensemble loaded: %d trees, %d tracker nets", len(sel.roots), len(nets))
-        return Models(sel, nets)
+        return Models(sel, nets, load_trust(d / TRUST_FILE))
     except Exception as exc:                                  # noqa: BLE001 — any failure must degrade to the old path
         log.warning("HR ensemble unavailable (%s: %s) — using the classical/hybrid path", type(exc).__name__, exc)
         return None
@@ -247,6 +277,7 @@ class HREnsembleSession:
         self.sel_hist, self.trk_hist = [], []
         self.lock = threading.Lock()
         self.error: Optional[str] = None
+        self._sure: Optional[bool] = None                         # last verdict of _verdict(), for its hysteresis
         self._q: "queue.Queue" = queue.Queue(maxsize=600)
         self._threaded, self._stop = threaded, False
         self._t = None
@@ -347,8 +378,25 @@ class HREnsembleSession:
         k = iqr_median(trk) if len(trk) >= 3 else float("nan")
         parts = [v for v in (s, k) if np.isfinite(v)]
         bpm = float(np.mean(parts)) if parts else None
+        agree = agreement(sel, trk, bpm, self.models.trust["tol"] if self.models.trust else 6.0)
+        sure, checking = self._verdict(agree)
         return {"bpm": bpm, "selector": None if not np.isfinite(s) else s, "tracker": None if not np.isfinite(k) else k,
-                "n_selector": len(sel), "n_tracker": len(trk), "error": self.error}
+                "n_selector": len(sel), "n_tracker": len(trk), "error": self.error,
+                "agreement": agree, "sure": sure, "checking": checking}
+
+    def _verdict(self, agree: float):
+        """(sure, checking) for the current agreement; (None, False) when the check is off or the worker has failed."""
+        t = self.models.trust
+        if t is None or self.error:
+            return None, False
+        n = len(self.h["bpm"])
+        if n < t["cycles"][0]:
+            return None, True
+        need = float(np.interp(n, t["cycles"], t["percent"]))     # stays at the last level after it
+        with self.lock:
+            # hysteresis on the way back only, so a reading on screen always meets its level
+            self._sure = bool(agree >= (min(100.0, need + TRUST_HYST) if self._sure is False else need))
+            return self._sure, False
 
 
 def _light(res: dict) -> dict:

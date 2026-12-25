@@ -327,6 +327,31 @@ def _ensemble_bpm(min_selector: int = 10):
     return est['bpm']
 
 
+WEAK_PULSE = 'Pulse too weak to be sure - sit still, face the light'
+
+
+def _hide_unsure_hr(bpm, ended: bool = False) -> None:
+    """Take the heart rate off the display while the ensemble cannot vouch for it. Caller holds processing_lock.
+    No-op while the check is off (no models/hr_trust.json). A finished video keeps its VIDEO_ENDED status, because
+    the dashboard starts triage on it; bpm_unsure tells it why there is no number."""
+    ens, m = web.session.hr_ensemble, web.session.metrics
+    est = ens.estimate() if ens is not None else None
+    if est is None or (est['sure'] is None and not est['checking']):
+        return
+    weak = est['sure'] is False
+    warnings = [w for w in (m.get('warnings') or []) if w != WEAK_PULSE]
+    m.update({'hr_agreement': round(est['agreement'], 1), 'warnings': warnings + [WEAK_PULSE] if weak else warnings})
+    if est['sure']:
+        return
+    m.update({'bpm': 0, 'classification': 'UNKNOWN'})
+    if not ended:
+        m['status'] = 'WEAK_PULSE' if weak else 'CHECKING'
+    if weak or ended:
+        m['bpm_unsure'] = bpm
+    if weak:
+        m.update({'hrv': 0, 'stress_index': 0})
+
+
 MIN_LIVE_FPS = 6.0           # below this no heart rate is shown: simulated error ~2 BPM at 10 fps, ~6 at 5, ~16 at 3 (scripts/hr_fps_sim.py)
 FACE_LOST_S = 5.0            # after this long without a face the display goes blank: an old reading must never look current
 _BLANK = {'bpm': 0, 'bpm_instant': 0, 'confidence': 0, 'sqi': 0, 'snr_db': 0, 'ohi': 0, 'stability': 0, 'rr': 0, 'rr_instant': 0,
@@ -374,6 +399,7 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
         if frame_bytes is None:
             print("[APP] Video ended — computing final summary")
             with web.session.processing_lock:
+                was_hidden = web.session.metrics.get('status') in ('CHECKING', 'WEAK_PULSE')
                 final = web.rppg_engine.get_final_summary()
                 if web.session.hr_ensemble is not None:
                     web.session.hr_ensemble.finalize()
@@ -395,6 +421,10 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
                 web.session.metrics['status']       = 'VIDEO_ENDED'
                 web.session.metrics['classification'] = _classify(final.get('final_bpm'))
                 web.session.metrics['calibration_done'] = calibration_done
+                if was_hidden:            # that was the last frame's verdict; the whole video decides now
+                    web.session.metrics.update({'bpm': final.get('final_bpm') or 0, 'hrv': web.session.last_valid_hrv,
+                                                'stress_index': web.session.last_valid_stress, 'bpm_unsure': None})
+                _hide_unsure_hr(final.get('final_bpm') or 0, ended=True)
                 _poc_submit_upload()
                 if not web.session.is_live_camera:
                     web.camera.release_video()
@@ -591,6 +621,7 @@ def generate_frames(clean: bool = False, pulse: bool = False, style=None):
                     'video_current_sec':    video_current_sec,
                     'video_total_sec':      video_total_sec,
                 }
+                _hide_unsure_hr(web.session.metrics['bpm'])
             else:
                 web.session.metrics['status']           = 'CALIBRATING'
                 web.session.metrics['warnings']         = warnings

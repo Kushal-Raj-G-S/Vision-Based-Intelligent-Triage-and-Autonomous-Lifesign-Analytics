@@ -443,6 +443,8 @@ def stages234(tr, U, dirs, notes: dict, truth) -> dict:
         ax.set_title("Stage 4c - every decision of both models; the final answer is the median of each, then their mean")
         fig.tight_layout(); fig.savefig(d4 / "decisions_timeline.png", dpi=105); plt.close(fig)
 
+    est = ses.estimate() if ses is not None else None
+    checked = est is not None and (est["sure"] is not None or est["checking"])           # False without models/hr_trust.json
     f1 = lambda v: "n/a" if v is None else f"{v:.1f} BPM"
     lines = ["STAGE 4 - final heart rate and where it came from", "", f"recording: {notes['source']}  |  patient: {notes['name']}", "",
              f"classical CHROM only (no models)     : {f1(final['CHROM'])}", f"classical POS only (no models)       : {f1(final['POS'])}"]
@@ -464,7 +466,9 @@ def stages234(tr, U, dirs, notes: dict, truth) -> dict:
     (d4 / "ensemble_result.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {"classical_chrom": final["CHROM"], "classical_pos": final["POS"], "selector": sel, "tracker": trk, "ensemble": ens,
             "pulse_windows": [pulse_windows[k] for k in sorted(pulse_windows)], "spectrum_windows": [spectrum_windows[k] for k in sorted(spectrum_windows)],
-            "n_selector_decisions": len(ses.sel_hist) if ses is not None else 0, "n_tracker_decisions": len(ses.trk_hist) if ses is not None else 0}
+            "n_selector_decisions": len(ses.sel_hist) if ses is not None else 0, "n_tracker_decisions": len(ses.trk_hist) if ses is not None else 0,
+            "hr_agreement": est["agreement"] if checked else None, "hr_agreement_tol": models.trust["tol"] if checked else None,
+            "hr_sure": est["sure"] if checked else None}
 
 
 # ───────────────────────────── stages 5-8: respiration ───────────────────────────────────────────────────────────────
