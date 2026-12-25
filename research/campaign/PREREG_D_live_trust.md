@@ -1,0 +1,34 @@
+# Pre-registration D: can the live heart rate be trusted? (written 2026-12-25, before any result below)
+
+## Why
+With no pulse in the signal (12 synthetic noise runs) the shipped ensemble still answered 77-103 BPM. On all six distinct live webcam runs only
+19-54% of its picks lie within 6 BPM of its own answer (strong synthetic pulse: 57-100%, noise: 1-34%). The 3.75 BPM figure (recorded videos,
+unseen people) is not affected, but a live number near 80-90 is weak evidence of a real measurement.
+
+## Already seen (so not independent evidence)
+On the 125 sessions, out-of-fold certainty of the round-2 tracker ranks the shipped error (Spearman -0.46), and selector agreement does so on 95
+dev sessions (-0.36). The HR one-shot test set was spent in round 1: everything here is cross-validation by person, which is weaker.
+
+## D1 - colour without the painted boxes
+`core/camera.py` draws the coloured box outlines on the frame BEFORE averaging the skin patches, so paint is inside the average.
+Arms, identical code, folds (8, by person) and seeds, selector + tracker retrained per arm:
+* old    : cached production colour (painted)
+* clean  : same boxes, no paint
+* steady : no paint; box centre EMA 0.05 with sub-pixel crop, size held until it changes by more than 8%, snap if centre is off by > 10% of width
+Settings are fixed; no tuning. The better of clean/steady on the 95 dev sessions is the candidate; it is scored on all 125.
+Primary: session MAE of candidate minus old, paired bootstrap over people. This is a bug fix, so the rule is non-inferiority:
+SHIP if the upper 95% bound is <= +0.30 BPM AND the mean difference is <= 0 AND misses > 20 BPM are not more. Otherwise keep the old colour.
+
+## D2 - a "not sure" state
+Agreement = mean over the two models of the share of picks within 6 BPM of the final answer. Computed out-of-fold.
+Negative controls with no pulse: the wall patches of the same videos (dataset/cache/grid, `bg`), run through the same models.
+Threshold = 95th percentile of wall agreement among the training folds' people; applied to held-out people.
+SHIP if, on held-out people: >= 90% of wall controls are flagged, AND shown sessions have lower MAE than hidden ones (95% CI excludes 0),
+AND at least 60% of real sessions are still shown. If only coverage fails, report it and do not ship that threshold.
+
+## D3 - breathing wall check
+Now: any wall patch with a sharp rhythm within 1.5/min of the body's caps confidence at 10. Proposal: veto only if the wall ALSO moves, in the
+breathing band, at least 25% as much as the body (a wall rhythm that is far smaller cannot be the cause of the body's).
+Truth: expert counts of the 255 dev children (tracks cached) and the paced adult recording. Simulated camera shake: one common sine added to every
+region of real tracks. SHIP if error of the shown readings does not get worse (upper 95% bound <= +0.20/min) AND >= 95% of the shake
+cases vetoed today stay vetoed.
