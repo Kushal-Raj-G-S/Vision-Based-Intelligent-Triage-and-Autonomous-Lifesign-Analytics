@@ -1,0 +1,56 @@
+diff --git a/core/rr_motion.py b/core/rr_motion.py
+index a501e64..8e9f4e1 100644
+--- a/core/rr_motion.py
++++ b/core/rr_motion.py
+@@ -182,6 +182,15 @@ def spectral_sqi(p):
+     return float(p[lo:hi].sum())
+ 
+ 
++def band_wave(t, y, t_end, win_s, lo, hi, grid_hz=GRID_HZ):
++    """The part of a region's movement at breathing speed, on a uniform grid (empty if the window is too short)."""
++    m = (t > t_end - win_s) & (t <= t_end)
++    g = np.interp(np.arange(t[m][0], t[m][-1], 1.0 / grid_hz), t[m], y[m]) if m.sum() >= 32 else np.zeros(0)
++    if len(g) < 32:
++        return np.zeros(0)
++    return sp.sosfiltfilt(sp.butter(2, (lo, hi), btype="band", fs=grid_hz, output="sos"), sp.detrend(g))
++
++
+ def rr_from_spectrum(f, p):
+     k = int(np.argmax(p))
+     # parabolic refinement on the bin
+@@ -221,6 +230,7 @@ class LiveMotionRR:
+     WIN_S, UPDATE_S, MIN_S = 20.0, 1.0, 10.0
+     WORK_W = 480
+     BODY = ("l_shoulder", "r_shoulder", "chest")
++    WALLS_TOGETHER = None       # two wall patches must move together (in-band correlation >= this) to veto; None = one is enough
+ 
+     def __init__(self, age_years=None, emph=None, grid_hz=8.0):
+         self.band = age_band(age_years)
+@@ -289,13 +299,14 @@ class LiveMotionRR:
+         bg = [ser[k][1] for k in ("bg_left", "bg_right") if k in ser]
+         ref = np.mean(bg, axis=0) if bg else None          # wall motion = camera shake / exposure pseudo-motion
+         lo, hi = self.band
+-        cands, walls = {}, {}
++        cands, walls, sig = {}, {}, {}
+         for k, (t, y, _) in ser.items():
+             yy = y - ref if (ref is not None and k in self.BODY) else y
+             f, p = window_spectrum(t, yy, t_end, min(self.WIN_S, t_end - self.t_anchor), lo, hi,
+                                    emph=self.emph, grid_hz=self.grid_hz)
+             if p is None:
+                 continue
++            sig[k] = (t, yy)
+             (cands if k in self.BODY else walls if k.startswith("bg") else {})[k] = (f, p, spectral_sqi(p))
+         if not cands:
+             return 0.0, 0.0
+@@ -310,6 +321,11 @@ class LiveMotionRR:
+         for f, p, q in walls.values():
+             if q >= 0.5 and abs(rr_from_spectrum(f, p) - rr) <= 1.5:
+                 wall_hit = True
++        if wall_hit and self.WALLS_TOGETHER is not None and len(walls) == 2:
++            # A shaking camera or a light change moves BOTH walls together. One wall alone is tracking noise (~0.03 px).
++            a, b = (band_wave(*sig[k], t_end, min(self.WIN_S, t_end - self.t_anchor), lo, hi, self.grid_hz) for k in walls)
++            if len(a) and np.std(a) > 0 and np.std(b) > 0:
++                wall_hit = float(np.corrcoef(a, b)[0, 1]) >= self.WALLS_TOGETHER
+         if wall_hit:
+             conf = min(conf, 10.0)
+         self.details = dict(rr=rr, conf=conf, lr_diff=lr, wall_veto=wall_hit, channels=used)

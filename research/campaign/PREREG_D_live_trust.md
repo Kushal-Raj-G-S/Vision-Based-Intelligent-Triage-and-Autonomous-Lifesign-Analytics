@@ -52,3 +52,7 @@ Looking at the one live run that prompted this: the wall "movement" was ~0.03 px
 (about 0). Real camera shake or exposure change moves both walls together. Rule D3b: when two wall patches exist, veto only if their in-band motion
 over the window correlates at >= 0.5; with one patch, today's rule stays. Same data, same three pass limits as D3 (a, b, c). That live run suggested the
 rule, so it is not evidence; MCD (109 videos), the paced recording and the shake simulation are. No third attempt.
+
+## Result D3b (2026-12-25): FAILED, not shipped. No third attempt.
+(a) paced error 0.40 -> 0.38 pass; (b) 546 freed readings, shoulder agreement 82% vs 68% pass; (c) shake still vetoed 51 / 53 / 76%: FAIL (limit 95%).
+The breathing engine is unchanged. Effect on the live run that raised the question would have been 17.1 -> 17.3/min.

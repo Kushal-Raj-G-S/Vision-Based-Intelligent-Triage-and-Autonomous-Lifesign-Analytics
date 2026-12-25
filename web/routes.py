@@ -15,6 +15,7 @@ import threading
 from collections import deque
 
 import web
+from web.feed import Hub
 from core.camera import find_available_cameras
 from web.neon_db import (init_db, save_patient_record, get_all_patients, clear_all_patients,
                          next_token, set_patient_status, update_narrative,
@@ -332,8 +333,9 @@ _BLANK = {'bpm': 0, 'bpm_instant': 0, 'confidence': 0, 'sqi': 0, 'snr_db': 0, 'o
           'rr_confidence': 0, 'hrv': 0, 'stress_index': 0, 'classification': 'UNKNOWN', 'rr_classification': '--', 'ppg_signal': []}
 
 
-def generate_frames(clean: bool = False, pulse: bool = False):
-    """MJPEG generator. Runs for the lifetime of the /video_feed request.
+def generate_frames(clean: bool = False, pulse: bool = False, style=None):
+    """MJPEG generator: the ONE loop that reads the camera (web/feed.py runs it once, however many pages are open).
+    style() -> (clean, pulse), if given, is asked before every frame.
     clean=True streams frames without the debug face/ROI rectangles (kiosk)."""
     calibration_done = False
     t_frames = deque(maxlen=400)      # arrival times of live frames, for the real frame rate
@@ -341,6 +343,8 @@ def generate_frames(clean: bool = False, pulse: bool = False):
     t_face = None                    # when a face was last seen (seconds; wall clock live, video time for a file)
 
     while not web.session.stop_event.is_set():
+        if style is not None:
+            clean, pulse = style()
         frame_bytes, roi_data, is_moving, motion_delta = web.camera.get_frame(annotate=not clean, pulse=pulse)
 
         # ── No source (standby placeholder) ──────────────────────────
@@ -626,6 +630,16 @@ def generate_frames(clean: bool = False, pulse: bool = False):
         time.sleep(0.0 if web.session.is_live_camera else 0.02)
 
 
+def _session_frames(style):
+    t0 = time.time()
+    while web.session.stop_event.is_set() and time.time() - t0 < 2.0:      # the previous session is still being stopped
+        time.sleep(0.01)
+    yield from generate_frames(style=style)
+
+
+_hub = Hub(_session_frames)
+
+
 # ── App Routes ───────────────────────────────────────────────────────
 
 @app.route('/')
@@ -645,7 +659,7 @@ def index():
 def video_feed():
     clean = request.args.get('clean', '') in ('1', 'true', 'yes')
     pulse = request.args.get('pulse', '') in ('1', 'true', 'yes')
-    return Response(generate_frames(clean=clean, pulse=pulse),
+    return Response(_hub.stream(clean, pulse),
                     mimetype='multipart/x-mixed-replace; boundary=frame')
 
 
@@ -727,6 +741,7 @@ def session_summary():
 
 def _reset(source, live):
     web.session.stop_event.set()
+    _hub.new_session()
     time.sleep(0.15)
     web.session.stop_event.clear()
     with web.session.processing_lock:
@@ -775,6 +790,7 @@ def _release_session():
     """End active capture and return camera to standby without destroying detectors."""
     web.session.is_live_camera = False
     web.session.stop_event.set()
+    _hub.new_session()
     time.sleep(0.15)
     web.session.stop_event.clear()
     with web.session.processing_lock:
