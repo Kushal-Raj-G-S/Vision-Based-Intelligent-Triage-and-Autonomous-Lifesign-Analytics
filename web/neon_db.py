@@ -272,12 +272,14 @@ def next_token():
 
 def get_waiting_patients():
     """Light query for the waiting room: only the columns the queue needs (no long
-    text fields), only patients still in the room."""
+    text fields), only patients still in the room. TODAY only: token numbers restart at A-001 every
+    day, so an earlier day's unfinished A-001 would otherwise answer for (and queue ahead of) today's."""
     def _do(conn):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute("""SELECT id, token, token_seq, esi_level, priority_score, is_shock, status
                            FROM triage_records
-                           WHERE token IS NOT NULL AND COALESCE(status, 'waiting') IN ('waiting', 'called')""")
+                           WHERE token IS NOT NULL AND COALESCE(status, 'waiting') IN ('waiting', 'called')
+                             AND timestamp LIKE %s""", (time.strftime('%Y-%m-%d') + '%',))
             return [dict(r) for r in cur.fetchall()]
     return _run(_do)
 

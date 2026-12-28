@@ -221,9 +221,33 @@ class LiveTraceRecorder:
         self._closed = False
         self._last_ckpt = None
         self.rr_engine = None               # set by the app: the live breathing engine, checkpointed with the trace
+        self._lock = threading.Lock()       # add() runs in the camera thread, rename() in a request
         _status(self.run_dir, state="recording", patient=patient, source="live")
 
+    def rename(self, patient: str) -> Path:
+        """The patient's name became known after recording began: move the run into their folder. If the move is refused
+        (a synced folder can be locked for a moment) only the name on the report changes. Returns the run's folder."""
+        with self._lock:
+            if self._closed or not patient or patient == self.patient:
+                return self.run_dir
+            self.patient = patient
+            try:
+                new = POC_ROOT / _safe(patient) / self.run_dir.name
+                new.parent.mkdir(parents=True, exist_ok=True)
+                if new.exists():
+                    raise FileExistsError(new)
+                os.rename(self.run_dir, new)
+                self.run_dir, self.frames_dir = new, new / self.frames_dir.name
+            except OSError as exc:
+                log.warning("POC folder kept its old name: %s", exc)
+            _status(self.run_dir, state="recording", patient=patient, source="live")
+            return self.run_dir
+
     def add(self, now: float, rgb, motion: float, parts, clean_frame, face_box) -> None:
+        with self._lock:
+            self._add(now, rgb, motion, parts, clean_frame, face_box)
+
+    def _add(self, now: float, rgb, motion: float, parts, clean_frame, face_box) -> None:
         """now = time.perf_counter(); parts = the 9 per-patch colour means or None; clean_frame = BGR ndarray or None."""
         if self._closed or len(self.t) >= MAX_TRACE_ROWS:
             return

@@ -1032,6 +1032,11 @@ def scan_begin():
     from core.rppg import AdvancedRPPG
     if web.camera is None or web.camera.dummy_mode:
         return jsonify({'success': False, 'error': 'Camera is not running.'}), 409
+    name = _poc_clean_name((request.get_json(silent=True) or {}).get('patient_name'))
+    rec = web.session.poc_recorder
+    if name and rec is not None:            # the kiosk opens the camera before it knows the name: file the report under it now
+        web.session.patient_name = name
+        web.session.poc_run_dir = rec.rename(name)
     with web.session.processing_lock:
         fps = web.camera.get_source_fps(default=30.0)
         live_cam = bool(web.session.is_live_camera)
@@ -1490,6 +1495,12 @@ def triage_run_api():
         age_years=intake.get('age'),          # kiosk intake; None (adult limits) from the dashboard
     )
     grounding = guidelines.grounding_context(assessment)
+    # The models' picks did not agree on one pulse: the number means nothing (with no pulse at all they still answer
+    # 84-102), so it is neither saved nor told to the AI. The assessment above already asks for a manual review.
+    hr_unsure = vitals.get('hr_sure') is False or bool(vitals.get('hr_checking'))
+    told = {k: v for k, v in vitals.items() if not k.startswith('bpm')} if hr_unsure else vitals
+    if hr_unsure:
+        told['bpm'] = 'not measured (signal unsure)'
 
     # ── Step 2: LLM crew narrates/explains the deterministic assessment ──
     def _narrate():
@@ -1501,7 +1512,7 @@ def triage_run_api():
             from agents.crew import build_triage_crew
             crew_result = build_triage_crew().kickoff(inputs={
                 "video_path": filepath,
-                "precomputed_vitals": str(vitals),
+                "precomputed_vitals": str(told),
                 "clinical_assessment": assessment.narrative_context(),
                 "grounding_context": grounding,
             })
@@ -1546,7 +1557,7 @@ def triage_run_api():
         'is_shock': assessment.is_shock,
         'triage_summary': triage_summary,
         'agent_output': result_text,
-        'heart_rate': float(vitals.get('bpm', 0) or 0),
+        'heart_rate': None if hr_unsure else float(vitals.get('bpm', 0) or 0),
         'respiration': float(vitals.get('rr', 0) or 0),
         'hrv': float(vitals.get('hrv', 0) or 0),
         'stress_index': float(vitals.get('stress_index', 0) or 0),

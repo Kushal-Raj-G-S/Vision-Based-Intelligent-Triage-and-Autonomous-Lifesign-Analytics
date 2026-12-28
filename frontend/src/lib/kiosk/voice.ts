@@ -93,6 +93,16 @@ export async function unlockAudio(): Promise<void> {
 // ── microphone ───────────────────────────────────────────────────────────────────
 let micStream: MediaStream | null = null;
 
+/** Why there is no microphone, so the screen can say what to do about it. */
+export type MicProblem = "blocked" | "missing" | "busy" | "mic";
+let problem: MicProblem = "mic";
+export const micProblem = (): MicProblem => problem;
+
+/** true = this browser has been told not to give this page the microphone (it will not even ask). */
+export async function micBlocked(): Promise<boolean> {
+  try { return (await navigator.permissions.query({ name: "microphone" as PermissionName })).state === "denied"; } catch { return false; }
+}
+
 /** Ask for the microphone (needs a user gesture the first time). null = denied/unavailable —
  *  the kiosk then runs fully on touch/typing. */
 export async function ensureMic(): Promise<MediaStream | null> {
@@ -102,7 +112,10 @@ export async function ensureMic(): Promise<MediaStream | null> {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
     return micStream;
-  } catch {
+  } catch (e) {
+    const n = (e as { name?: string } | null)?.name;
+    problem = n === "NotAllowedError" ? "blocked" : n === "NotFoundError" ? "missing" : n === "NotReadableError" ? "busy" : "mic";
+    console.warn("[kiosk] no microphone:", n, (e as { message?: string } | null)?.message);
     micStream = null;
     return null;
   }

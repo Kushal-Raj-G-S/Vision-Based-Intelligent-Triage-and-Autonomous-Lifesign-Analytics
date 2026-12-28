@@ -21,6 +21,9 @@ const CASES = {
   walks_off_at_age: { answers: 1, status: () => good, triage: T(), want: ["Are you still there", "cleared the screen", "Touch to begin"], scans: 0, saves: 0 },
   walks_off_at_complaint: { answers: 3, status: () => good, triage: T(), want: ["Are you still there", "cleared the screen", "Touch to begin"], scans: 0, saves: 0 },
   slow_typist: { answers: 0, slow: true, status: () => good, triage: T(), want: ["A-017"], not: ["cleared the screen"], scans: 1, saves: 1 },
+  mic_blocked: { mic: "blocked", status: () => good, triage: T(), want: ["set Microphone to Allow", "Turn on the mic", "A-017"], not: ["Listening"], scans: 1, saves: 1, name: "Test Person" },
+  mic_turned_on_later: { mic: "later", status: () => good, triage: T(), want: ["set Microphone to Allow", "Voice on", "Listening", "A-017"], scans: 1, saves: 1 },
+  page_closed: { answers: 1, close: true, status: () => good, triage: T(), want: ["Touch to begin"], scans: 0, saves: 0, beacons: 1 },
   camera_dead: { status: () => null, triage: T(), want: ["couldn't see anyone"], scans: 0, saves: 0 },
 };
 async function run(name) {
@@ -34,26 +37,30 @@ async function run(name) {
     window.SEEN=new Set(); const X=12, rt=performance.now.bind(performance), t00=rt(), D0=Date.now(), rst=window.setTimeout.bind(window), rsi=window.setInterval.bind(window);
     addEventListener("error",e=>SEEN.add("PAGE ERROR "+e.message)); performance.now=()=>t00+(rt()-t00)*X; Date.now=()=>D0+(rt()-t00)*X; window.setTimeout=(f,ms,...a)=>rst(f,(ms||0)/X,...a); window.setInterval=(f,ms,...a)=>rsi(f,Math.max(4,(ms||0)/X),...a);
     window.Audio=function(){ const a=document.createElement('div'); a.pause=()=>{}; a.play=async()=>{ rst(()=>{a.dispatchEvent(new Event('ended')); a.onended&&a.onended()}, 1500/X) }; return a };
-    navigator.mediaDevices.getUserMedia=async()=>{throw new Error('no mic')};
-    window.N={scan:0,save:0,release:0,start:0}; let p0=null; const status=${c.status.toString()}, good=${JSON.stringify(good)}, R=(o,ok=true)=>Promise.resolve(new Response(JSON.stringify(o),{status:ok?200:500,headers:{'Content-Type':'application/json'}})), real=window.fetch;
+    let asked=0; navigator.mediaDevices.getUserMedia=async()=>{ if('${c.mic ?? ""}'==='later'&&asked++){ return new AudioContext().createMediaStreamDestination().stream } throw ${c.mic ? "new DOMException('denied','NotAllowedError')" : "new Error('no mic')"} };
+    navigator.sendBeacon=(u)=>{ if(String(u).endsWith('/release_camera')) N.beacon++; return true };
+    window.N={beacon:0,name:null,scan:0,save:0,release:0,start:0}; let p0=null; const status=${c.status.toString()}, good=${JSON.stringify(good)}, R=(o,ok=true)=>Promise.resolve(new Response(JSON.stringify(o),{status:ok?200:500,headers:{'Content-Type':'application/json'}})), real=window.fetch;
     window.fetch=(u,o)=>{ const p=String(u); if(p.includes('/status')){ if(!document.querySelector('.kiosk-frame')) return R({face_detected:false}); if(p0===null)p0=performance.now(); const s=status((performance.now()-p0)/1000,N.scan); return s?R(s):R({},false) }
-      if(p.includes('scan/begin')){N.scan++;return R({success:true})} if(p.includes('triage_run')){N.save++;return ${c.triage ? `R(${JSON.stringify(c.triage)})` : "R({},false)"}} if(p.includes('release_camera')){N.release++;return R({success:true})} if(p.includes('start_webcam')){N.start++;return R({success:true})} if(p.includes('5002'))return R({success:true}); return real(u,o) };
+      if(p.includes('scan/begin')){N.scan++;N.name=JSON.parse(o.body).patient_name;return R({success:true})} if(p.includes('triage_run')){N.save++;return ${c.triage ? `R(${JSON.stringify(c.triage)})` : "R({},false)"}} if(p.includes('release_camera')){N.release++;return R({success:true})} if(p.includes('start_webcam')){N.start++;return R({success:true})} if(p.includes('5002'))return R({success:true}); return real(u,o) };
     rsi(()=>{ document.body&&document.body.innerText.split('\\n').forEach(l=>l.trim()&&SEEN.add(l.trim())) },15);` });
   await cmd("Page.navigate", { url: "http://localhost:3000/kiosk" }); for (let i = 0; i < 60; i++) { await sleep(500); await js("!document.querySelector('h2')&&document.querySelector('main')?.click();1"); await sleep(150); if (await js("!!document.querySelector('h2')")) break; }
   const typeIn = (sel, v) => js(`(()=>{const e=document.querySelector('${sel}');if(!e)return 0;const d=Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set;e.focus();d.call(e,'${v}');e.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`), click = (t) => js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='${t}');b?.click();return !!b})()`);
   const until = async (re, ms) => { for (const e = Date.now() + ms; Date.now() < e;) { if (re.test(await js("document.querySelector('h2')?.innerText||document.body.innerText") || "")) return true; await sleep(60); } return false; };
   await until(/your name/, 4000); await sleep(300);
   if (c.slow) for (const part of ["T", "Te", "Tes", "Test"]) { await typeIn("input", part); await sleep(40000 / 12); }        // over 2.5 minutes for one name
+  if (c.mic === "later") { await click("Turn on the mic"); await until(/never/, 900); }
   const steps = [
     async () => { await typeIn("input", "Test Person"); await sleep(60); await click("Continue"); await until(/old are you/, 4000); },
     async () => { await typeIn("input", "34"); await sleep(60); await click("Continue"); await until(/applies/, 4000); },
     async () => { await click("Male"); await until(/brings you/, 4000); },
     async () => { await click("Skip"); await until(/correct/, 4000); await sleep(200); await click("Yes, continue"); }];
   for (const f of steps.slice(0, c.answers && !c.slow ? c.answers : c.answers === 0 && !c.slow ? 0 : 4)) { await sleep(150); await f(); }
+  if (c.close) await js("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
   const end = Date.now() + 38000; let last = ""; while (Date.now() < end) { await sleep(150); last = await js("document.body.innerText") || ""; if (/Registered|see the desk|Touch to begin/i.test(last)) { await sleep(900); break; } }
   const seen = await js("[...SEEN].join('\\n')") || "", n = await js("N") || {}, bad = [];
   const flat = seen.replace(/[’]/g, "'").toLowerCase(); for (const w of c.want) if (!flat.includes(w.toLowerCase())) bad.push(`never showed "${w}"`); for (const w of c.not ?? []) if (flat.includes(w.toLowerCase())) bad.push(`showed "${w}"`);
   if (/touch to begin/i.test(last) && /test person/i.test(last)) bad.push("the name is still on the screen"); if (c.scans !== undefined && n.scan !== c.scans) bad.push(`${n.scan} scans, expected ${c.scans}`); if (c.saves !== undefined && n.save !== c.saves) bad.push(`${n.save} saves, expected ${c.saves}`);
+  if (c.beacons !== undefined && n.beacon !== c.beacons) bad.push(`${n.beacon} camera-off signals, expected ${c.beacons}`); if (c.name && n.name !== c.name) bad.push(`scan started for "${n.name}"`);
   const screen = last.split("\n").filter(Boolean).slice(-9).join(" / ").slice(0, 170); console.log(`${bad.length ? "FAIL" : "PASS"}  ${name.padEnd(27)} scans ${n.scan} saves ${n.save} camera released ${n.release}x${bad.length ? "  -> " + bad.join("; ") + "\n        last screen: " + screen : ""}`);
   ws.close(); edge.kill(); await sleep(300); try { rmSync(prof, { recursive: true, force: true }); } catch { /* still closing */ } return !bad.length;
 }

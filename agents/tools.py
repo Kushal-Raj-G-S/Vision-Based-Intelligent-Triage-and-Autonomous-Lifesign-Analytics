@@ -145,6 +145,7 @@ def get_vitals_dict(video_path: str) -> dict:
                 'sqi': sqi,
                 'live_fps': live_fps,
                 'hr_sure': hr_sure,
+                'hr_checking': hr_checking,
                 'hr_agreement': hr_agreement,
                 'stability': metrics.get('stability', 0),
                 'rr': round(final_rr, 1) if final_rr else 0,

@@ -9,13 +9,13 @@
 //  * The deterministic triage decides priority; this file only collects data and guides.
 
 import {
-  generateReport, getStatus, releaseCamera, scanBegin, startWebcam, transcribe, triageRun,
+  generateReport, getStatus, releaseCamera, releaseCameraOnClose, scanBegin, startWebcam, transcribe, triageRun,
   type KioskStatus, type SttResult, type TriageResult,
 } from "./api";
 import { MAX_SPOKEN_TOKEN, SCAN_SECONDS } from "./config";
 import { assessPosition, ISSUE_PROMPT, PromptThrottle, StableTimer, type Issue } from "./guidance";
 import {
-  captionFor, ensureMic, recordUtterance, releaseMic, say as speak, startTalkMonitor, stopSpeaking, unlockAudio, wakeUpClip,
+  captionFor, ensureMic, micProblem, recordUtterance, releaseMic, say as speak, startTalkMonitor, stopSpeaking, unlockAudio, wakeUpClip, type MicProblem,
 } from "./voice";
 import { correctName } from "./names";
 import { SILENCE_MS } from "./speech";
@@ -31,7 +31,7 @@ export type Heard =
   | { kind: "processing" }                     // recorded, being transcribed
   | { kind: "text"; text: string }             // the words the speech model returned
   | { kind: "none" }                           // nothing usable (silence / noise)
-  | { kind: "offline"; why: "mic" | "speech" } // voice unavailable: typing only
+  | { kind: "offline"; why: MicProblem | "speech" } // voice unavailable: typing only
   | null;
 export const EMPTY_DETAILS: Details = { name: "", age: null, sex: "", complaint: "" };
 
@@ -51,6 +51,7 @@ export interface UI {
   setNotice(t: string | null): void;
   setVoiceMode(m: "voice" | "typing"): void;
   setHeard(h: Heard): void;
+  setMicOff(off: boolean): void;               // no microphone: offer "Turn on the mic"
 }
 
 class Cancelled extends Error {}
@@ -106,6 +107,23 @@ export class KioskFlow {
     this.ui.setHeard(null);
     this.ui.setVoiceMode("typing");
   }
+
+  /** "Turn on the microphone": try again, for a patient or a member of staff who has just allowed it in the browser. */
+  async retryMic(): Promise<void> {
+    if (this.demo || this.cancelled || this.mic) return;
+    this.sign();
+    this.mic = await ensureMic();
+    if (this.cancelled) { releaseMic(); return; }
+    if (!this.mic) { this.ui.setHeard({ kind: "offline", why: micProblem() }); return; }
+    this.ui.setMicOff(false);
+    this.typing = false;                           // the open question starts listening within two seconds
+    this.ui.setHeard(null);
+    this.ui.setVoiceMode("voice");
+    void transcribe(wakeUpClip(), "");
+  }
+
+  /** The page is being closed or left: the camera must not stay on. */
+  closing(): void { if (!this.demo && !this.cancelled) releaseCameraOnClose(); }
 
   /** Any sign that somebody is still there: a key, a touch, an answer. */
   sign(): void { this.lastSign = performance.now(); this.askedStill = false; }
@@ -314,7 +332,8 @@ export class KioskFlow {
       this.ui.setNotice(null);
       if (!this.demo) {
         this.mic = await ensureMic();
-        if (!this.mic) this.ui.setHeard({ kind: "offline", why: "mic" });
+        this.ui.setMicOff(!this.mic);
+        if (!this.mic) this.ui.setHeard({ kind: "offline", why: micProblem() });
         void startWebcam();                    // warm the camera up while the patient answers questions
         if (this.mic) void transcribe(wakeUpClip(), "");
       }
@@ -418,7 +437,7 @@ export class KioskFlow {
       await this.say(id);
     }
     this.ui.setCountdown(null);
-    if (!this.demo) await scanBegin();            // clean measurement window: nothing from positioning leaks in
+    if (!this.demo) await scanBegin(this.details.name);            // clean measurement window: nothing from positioning leaks in
 
     // ---- scan ----
     this.ui.setStep("scan");

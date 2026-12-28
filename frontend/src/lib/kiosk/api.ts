@@ -71,8 +71,10 @@ const post = (body?: unknown): RequestInit => ({
 
 export const getStatus = () => j<KioskStatus>("/status", undefined, 4000);
 export const startWebcam = () => j<{ success: boolean }>("/start_webcam", post({}), 20000);
-export const scanBegin = () => j<{ success: boolean }>("/api/scan/begin", post());
+export const scanBegin = (patient_name = "") => j<{ success: boolean }>("/api/scan/begin", post({ patient_name }));
 export const releaseCamera = () => j<{ success: boolean }>("/release_camera", post());
+/** For a page that is being closed: a normal request would be dropped with the page and leave the camera on. */
+export const releaseCameraOnClose = () => navigator.sendBeacon(`${BACKEND_URL}/release_camera`);
 export const generateReport = () => j<{ success: boolean }>("/api/generate_report", post(), 20000);
 export const getWaitingRoom = () => j<WaitingRoom>("/api/waiting_room", undefined, 8000);
 

@@ -42,15 +42,14 @@ NIM_BASE = "https://integrate.api.nvidia.com/v1"
 # `additional_params={"extra_body": {...}}` straight into the underlying request (verified: `additional_params`
 # is spread as-is into the params dict litellm receives) — `agents/crew.py::_worker()` applies this automatically
 # for any candidate listed here with a non-None extra dict.
+#
+# 2026-12-28: seven of the nine models listed here had been retired (410 "end of life"), which left one usable model and
+# no fallback when it timed out during a real kiosk run. The list below is what answered the real triage prompt that day.
 CANDIDATES = [
-    ("nvidia/nemotron-3-super-120b-a12b", 0, None),
-    ("openai/gpt-oss-120b", 0, None),
-    ("meta/llama-3.2-90b-vision-instruct", 0, None),
-    ("google/gemma-4-31b-it", 1, None),
+    ("nvidia/nemotron-3.5-super-vl-120b-a12b", 0, {"chat_template_kwargs": {"thinking": False}}),
     ("nvidia/nemotron-3.5-lightning-30b-a3b", 1, {"chat_template_kwargs": {"thinking": False}}),
-    ("openai/gpt-oss-20b", 1, None),
-    ("meta/llama-3.2-11b-vision-instruct", 1, None),
-    ("mistralai/mistral-nemotron", 1, None),
+    ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", 1, {"chat_template_kwargs": {"enable_thinking": False}}),
+    ("thinkingmachines/inkling-2-mini", 2, {"chat_template_kwargs": {"enable_thinking": False}}),
     ("poolside/laguna-xs-2.1", 2, None),
 ]
 _TIER = {m: t for m, t, _ in CANDIDATES}

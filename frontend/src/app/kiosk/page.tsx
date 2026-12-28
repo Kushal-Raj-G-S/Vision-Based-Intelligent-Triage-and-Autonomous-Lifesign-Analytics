@@ -10,7 +10,7 @@ import { BACKEND_URL, SCAN_SECONDS, TOKEN_SCREEN_SECONDS } from "@/lib/kiosk/con
 import { getStatus, type TriageResult } from "@/lib/kiosk/api";
 import { EMPTY_DETAILS, KioskFlow, type Details, type Heard, type Step, type UI } from "@/lib/kiosk/flow";
 import type { Issue } from "@/lib/kiosk/guidance";
-import { loadCaptions } from "@/lib/kiosk/voice";
+import { loadCaptions, micBlocked } from "@/lib/kiosk/voice";
 
 const ISSUE_TEXT: Record<Issue, { title: string; hint: string }> = {
   no_face: { title: "I can't see you yet", hint: "Please look at the screen." },
@@ -59,6 +59,15 @@ function DemoPerson({ issue }: { issue: Issue }) {
   );
 }
 
+const ALLOW_MIC = "click the icon beside the web address, set Microphone to Allow";
+const MIC_HELP: Record<Extract<Heard, { kind: "offline" }>["why"], string> = {
+  blocked: `Please answer on the screen. To answer by voice: ${ALLOW_MIC}, then press “Turn on the mic”.`,
+  missing: "Please answer on the screen. To answer by voice, connect a microphone and press “Turn on the mic”.",
+  busy: "Please answer on the screen. Another app is using the microphone. Close it, then press “Turn on the mic”.",
+  mic: "Please answer on the screen, or press “Turn on the mic” to answer by voice.",
+  speech: "Please answer on the screen.",
+};
+
 /** Under the orb: what the microphone just picked up, so the patient can see they were heard. */
 function HeardPanel({ heard, listening, level }: { heard: Heard; listening: boolean; level: number }) {
   if (listening) {
@@ -78,7 +87,7 @@ function HeardPanel({ heard, listening, level }: { heard: Heard; listening: bool
   if (heard.kind === "none") return <div className="kiosk-heard warn" role="status" aria-live="polite">I didn&apos;t catch that. Please speak a little louder, or use the screen.</div>;
   if (heard.kind === "offline") return (
     <div className="kiosk-heard warn" role="status" aria-live="polite">
-      {heard.why === "mic" ? "The microphone isn't available, so please use the screen." : "Voice answers aren't available right now, so please use the screen."}
+      {MIC_HELP[heard.why]}
     </div>
   );
   return (
@@ -191,6 +200,8 @@ export default function KioskPage() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [demo, setDemo] = useState(false);
   const [skip, setSkip] = useState(false);
+  const [micOff, setMicOff] = useState(false);        // this patient's session has no microphone
+  const [noMic, setNoMic] = useState(false);          // the browser is set to refuse the microphone
 
   const flowRef = useRef<KioskFlow | null>(null);
 
@@ -200,13 +211,13 @@ export default function KioskPage() {
     setCountdown, setScan,
     setResult: (r, u) => { setResult(r); setUrgent(u); setTokenAt(Date.now()); },
     setFeedKey: () => { setFeedOk(false); setFeedKey((k) => k + 1); },
-    setNotice, setVoiceMode, setHeard,
+    setNotice, setVoiceMode, setHeard, setMicOff,
   }), []);
 
   const goIdle = useCallback((keepNotice = false) => {
     flowRef.current?.cancel();
     flowRef.current = null;
-    setStep("idle"); setCaption(""); setSpeaking(false); setListening(false); setLevel(0); setCandidate(null); setHeard(null);
+    setStep("idle"); setCaption(""); setSpeaking(false); setListening(false); setLevel(0); setCandidate(null); setHeard(null); setMicOff(false);
     setCountdown(null); setResult(null); setUrgent(false); setDetails({ ...EMPTY_DETAILS });
     setScan({ elapsed: 0, calibrated: false, faceLost: false });
     if (!keepNotice) setNotice(null);
@@ -235,11 +246,18 @@ export default function KioskPage() {
     return () => { flowRef.current?.cancel(); };
   }, []);
 
+  // closing the tab or leaving the page switches the camera off
+  useEffect(() => {
+    const bye = () => { if (flowRef.current) { flowRef.current.closing(); goIdle(); } };
+    window.addEventListener("pagehide", bye);
+    return () => window.removeEventListener("pagehide", bye);
+  }, [goIdle]);
+
   // backend reachability, shown on the attract screen so staff notice a dead backend before a patient does
   useEffect(() => {
     if (step !== "idle") return;
     let alive = true;
-    const check = async () => { const s = await getStatus(); if (alive) setOnline(!!s); };
+    const check = async () => { const [s, m] = await Promise.all([getStatus(), micBlocked()]); if (alive) { setOnline(!!s); setNoMic(m); } };
     void check();
     const iv = setInterval(check, 5000);
     return () => { alive = false; clearInterval(iv); };
@@ -282,6 +300,7 @@ export default function KioskPage() {
             Your camera and microphone are used only during your check. Your name and answers are used only to register you for care.
           </p>
           {online === false && <div className="kiosk-chip warn" role="alert">The system is starting up or offline. Please see the reception desk.</div>}
+          {noMic && !demo && <div className="kiosk-chip warn" role="status">For voice answers, {ALLOW_MIC}.</div>}
           {demo && <div className="kiosk-chip">Demo mode — scripted camera, nothing is saved</div>}
         </div>
       </main>
@@ -306,6 +325,7 @@ export default function KioskPage() {
           ))}
         </ol>
         <div className="flex items-center gap-3">
+          {micOff && !demo && ["name", "age", "sex", "complaint"].includes(step) && <button className="kiosk-btn" style={{ minHeight: "2.8rem", fontSize: "1rem" }} onClick={() => void flowRef.current?.retryMic()}>Turn on the mic</button>}
           <span className={`kiosk-chip ${voiceMode === "voice" ? "good" : ""}`}>
             <Icon name={voiceMode === "voice" ? "mic" : "keyboard"} />{voiceMode === "voice" ? "Voice on" : "Using the screen"}
           </span>
