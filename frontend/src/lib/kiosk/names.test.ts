@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { correctName } from "./names.ts";
+const t = (shown: string, said: string, want: string) => test(`${shown} + "${said}"`, () => assert.equal(correctName(shown, said), want));
+t("Kushaal Rajji", "Kushal", "Kushal Rajji");
+t("Kushal Rajji", "Raj G S", "Kushal Raj G S");
+t("Kushaal Rajji", "Kushal Raj G S", "Kushal Raj G S");
+t("Kushaal", "Kushal", "Kushal");
+t("Manoj Kumar", "Priya Sharma", "Priya Sharma");
+t("Manoj Kumar", "Priya", "Priya");
+t("Manoj Kumar", "Kumaar", "Manoj Kumaar");
+t("Manoj", "", "Manoj");
+t("Kushal Raj G S", "Rog G S", "Kushal Rog G S");
+t("Kushal Rog G S", "Raj G S", "Kushal Raj G S");
+t("Manoj Kumar", "Suresh Kumar", "Suresh Kumar");
+t("Kushal Raj G S", "Kushal Raj G S", "Kushal Raj G S");

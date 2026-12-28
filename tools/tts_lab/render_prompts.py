@@ -48,7 +48,11 @@ P = {
  "handoff_urgent": ("Please stay where you are. A member of our team is on their way to you.", "high-priority / shock flag"),
  "goodbye":        ("Take care.", "end"),
  # --- intake (age / sex / complaint) ---
- "name_check":     ("Please check your name on the screen. Is that right?", "name heard, waiting for yes/no"),
+ "name_check":     ("Is that right? You can say yes, or say it again.", "name heard, waiting for yes / a correction"),
+ "name_fixed":     ("Got it. Is it right now?", "name corrected by voice"),
+ "name_again":     ("Sorry about that. Please say it again, or spell it for me.", "patient said no"),
+ "name_edit":      ("You can also tap the name on the screen to correct it.", "nothing useful heard twice"),
+ "still_there":    ("Are you still there? Touch the screen, or say something, to carry on.", "a minute without any answer"),
  "ask_age":        ("Thank you. And how old are you?", "after name confirmed"),
  "age_retry":      ("Sorry, I didn't catch your age. Could you say it once more?", "STT could not parse an age"),
  "age_type":       ("No problem. You can enter your age on the screen.", "age fallback to typing"),

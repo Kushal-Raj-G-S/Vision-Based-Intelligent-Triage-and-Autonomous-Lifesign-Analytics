@@ -15,8 +15,9 @@ import {
 import { MAX_SPOKEN_TOKEN, SCAN_SECONDS } from "./config";
 import { assessPosition, ISSUE_PROMPT, PromptThrottle, StableTimer, type Issue } from "./guidance";
 import {
-  captionFor, ensureMic, recordUtterance, releaseMic, say as speak, startTalkMonitor, stopSpeaking, unlockAudio,
+  captionFor, ensureMic, recordUtterance, releaseMic, say as speak, startTalkMonitor, stopSpeaking, unlockAudio, wakeUpClip,
 } from "./voice";
+import { correctName } from "./names";
 import { SILENCE_MS } from "./speech";
 
 export type Step =
@@ -56,6 +57,8 @@ class Cancelled extends Error {}
 class Walkaway extends Error {}
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+const ASK_AFTER_MS = 60_000, LEAVE_AFTER_MS = 90_000;     // silence during the questions
+
 interface Gate { promise: Promise<string>; resolve: (v: string) => void }
 
 export interface FlowOptions {
@@ -75,6 +78,10 @@ export class KioskFlow {
   private mic: MediaStream | null = null;
   private sttDown = false;
   private speaking = false;
+  private typing = false;
+  private voiceAbort: AbortController | null = null;
+  private lastSign = 0;
+  private askedStill = false;
   private details: Details = { ...EMPTY_DETAILS };
   private attempt = 0;
   private lastStatus: KioskStatus | null = null;
@@ -90,6 +97,33 @@ export class KioskFlow {
   // ── controls used by the UI ────────────────────────────────────────────────
   /** A typed or tapped answer from the screen. */
   submit(value: string): void { this.gate?.resolve(value); }
+
+  /** The patient is using the keyboard: stop listening, so room noise cannot overwrite what they type. */
+  startTyping(): void {
+    if (this.typing) return;
+    this.typing = true;
+    this.voiceAbort?.abort();
+    this.ui.setHeard(null);
+    this.ui.setVoiceMode("typing");
+  }
+
+  /** Any sign that somebody is still there: a key, a touch, an answer. */
+  sign(): void { this.lastSign = performance.now(); this.askedStill = false; }
+
+  /** Nobody answering: ask once, then clear the screen, so the next person never sees this patient's name and answers. */
+  private async stillThere(): Promise<void> {
+    const quiet = performance.now() - this.lastSign;
+    if (quiet > LEAVE_AFTER_MS) {
+      this.ui.setNotice("Nobody answered, so I've cleared the screen. Touch it to begin again.");
+      throw new Walkaway();
+    }
+    if (quiet > ASK_AFTER_MS && !this.askedStill) { this.askedStill = true; await this.say("still_there"); }
+  }
+
+  /** The next typed or tapped answer; null every couple of seconds so the caller can look whether anybody is still there. */
+  private typedAnswer(gate: Gate): Promise<string | null> {
+    return Promise.race([gate.promise, sleepMs(2000).then(() => null)]);
+  }
 
   editDetails(patch: Partial<Details>): void {
     this.details = { ...this.details, ...patch };
@@ -157,7 +191,7 @@ export class KioskFlow {
       if (!wav) { this.ui.setHeard({ kind: "none" }); return null; }
       this.ui.setListening(false);
       this.ui.setHeard({ kind: "processing" });
-      const r = await transcribe(wav, hint);
+      const r = await transcribe(wav, hint, signal);
       if (signal.aborted || this.cancelled) return null;
       if (!r) {
         this.sttDown = true;
@@ -173,85 +207,103 @@ export class KioskFlow {
     }
   }
 
-  /** Ask one question. Voice and touch race; invalid answers re-ask; after two voice failures we
-   *  switch to typing and say so. Returns the accepted value. */
+  /** Ask one question. Voice and touch race; invalid answers re-ask; after three misheard or three silent tries we
+   *  switch to typing and say so. Touching the text field switches the microphone off at once. Returns the accepted value. */
   private async ask<T>(cfg: {
     step: Step; prompt: string; retry: string; typeIt: string; hint: string;
     preface?: string;                              // spoken before the prompt, with the answer already open
     fromSpeech: (r: SttResult) => T | null;
     fromTyped: (s: string) => T | null;
-    onHeard?: (v: T) => Promise<boolean>;          // confirmation; false = heard wrong, ask again
+    confirm?: (v: T) => Promise<T>;                // spoken answers only: check it with the patient, return what they settle on
     optional?: boolean;                            // after voice fails twice, move on instead of waiting for typing
   }): Promise<T | null> {
     this.ui.setStep(cfg.step);
+    this.typing = false;
+    this.sign();
     let gate = this.newGate();                     // open first: a quick typist is not dropped while we speak
     if (cfg.preface) await this.say(cfg.preface);
     await this.say(cfg.prompt);
-    let voiceTries = 0;
+    let misses = 0, silences = 0;
     for (;;) {
       this.check();
-      const voiceOk = !!this.mic && !this.sttDown && !this.demo && voiceTries < 2;
+      const voiceOk = !!this.mic && !this.sttDown && !this.demo && !this.typing && misses < 3 && silences < 3;
       this.ui.setVoiceMode(voiceOk ? "voice" : "typing");
       let value: T | null = null;
-      let fromVoice = false;
 
       if (voiceOk) {
-        const ac = new AbortController();
-        const voice = this.listen(cfg.hint, ac.signal).then((r) => ({ kind: "voice" as const, r }));
-        const typed = gate.promise.then((v) => ({ kind: "typed" as const, v }));
-        const first = await Promise.race([voice, typed]);
+        const first = await this.hear(cfg.hint, gate);
         if (first.kind === "typed") {
-          ac.abort();
-          await voice.catch(() => null);
           if (first.v === "__cancel__") throw new Cancelled();
           value = cfg.fromTyped(first.v);
           if (value === null) gate = this.newGate();
-        } else {
-          fromVoice = true;
+        } else if (!this.typing) {
           value = first.r ? cfg.fromSpeech(first.r) : null;
-          if (value === null) voiceTries++;
+          if (value !== null && cfg.confirm) return await cfg.confirm(value);
+          if (value === null) {
+            if (first.r) misses++; else silences++;
+            if (this.sttDown || misses >= 3 || silences >= 3) {
+              await this.say(cfg.typeIt);
+              if (cfg.optional) return null;
+            } else if (misses + silences === 1 || first.r) await this.say(cfg.retry);
+            await this.stillThere();
+          }
         }
       } else {
-        const v = await gate.promise;
+        const v = await this.typedAnswer(gate);
+        if (v === null) { await this.stillThere(); continue; }
         if (v === "__cancel__") throw new Cancelled();
+        this.sign();
         value = cfg.fromTyped(v);
         if (value === null) gate = this.newGate();
       }
-
-      if (value !== null) {
-        if (cfg.onHeard && fromVoice) {
-          if (await cfg.onHeard(value)) { this.ui.setCandidate(null); return value; }
-          voiceTries++;
-          this.ui.setCandidate(null);
-          gate = this.newGate();       // yesNo() replaced the shared gate; re-open one for the next answer
-        } else {
-          return value;
-        }
-      }
-      if (voiceTries === 1 && fromVoice) await this.say(cfg.retry);
-      else if (voiceTries >= 2 && voiceOk) {
-        await this.say(cfg.typeIt);
-        if (cfg.optional) return null;
-        gate = this.gate ?? this.newGate();
-      }
+      if (value !== null) return value;
     }
   }
 
-  private async yesNo(): Promise<boolean> {
-    const gate = this.newGate();
-    await this.say("name_check");
-    const useVoice = !!this.mic && !this.sttDown && !this.demo;
-    const typed = gate.promise.then((v) => (v === "yes" ? true : v === "no" ? false : null));
-    if (!useVoice) return (await typed) ?? false;
+  /** The patient's next answer, spoken or typed, whichever comes first. */
+  private async hear(hint: string, gate: Gate): Promise<{ kind: "voice"; r: SttResult | null } | { kind: "typed"; v: string }> {
     const ac = new AbortController();
-    const voice = this.listen("yesno", ac.signal).then((r) => {
-      const f = r?.field;
-      return f === "yes" ? true : f === "no" ? false : null;
-    });
-    const first = await Promise.race([typed, voice]);
-    ac.abort();
-    if (first !== null) return first;
-    return (await typed) ?? false;     // couldn't tell by voice: the on-screen buttons decide
+    this.voiceAbort = ac;
+    const voice = this.listen(hint, ac.signal).then((r) => ({ kind: "voice" as const, r }));
+    const typed = gate.promise.then((v) => ({ kind: "typed" as const, v }));
+    const first = await Promise.race([voice, typed]);
+    if (first.kind === "typed") { ac.abort(); await voice.catch(() => null); }
+    return first;
+  }
+
+  /** "Is that right?" stays open until it IS right: yes, the name said again or spelled, or edited on the screen. Hearing nothing
+   *  useful never closes it, because the only thing worse than a wrong name is a wrong name that cannot be corrected. */
+  private async confirmName(first: string): Promise<string> {
+    let name = first, quiet = 0;
+    const show = (n: string) => { name = n; this.ui.setCandidate(n); this.editDetails({ name: n }); };
+    show(first);
+    let gate = this.newGate();                     // buttons and editing work while we speak
+    await this.say("name_check");
+    for (;;) {
+      this.check();
+      const voiceOk = !!this.mic && !this.sttDown && !this.demo && !this.typing;
+      this.ui.setVoiceMode(voiceOk ? "voice" : "typing");
+      const a = voiceOk ? await this.hear("confirm", gate) : { kind: "typed" as const, v: await this.typedAnswer(gate) };
+      if (a.kind === "typed" && a.v === null) { await this.stillThere(); continue; }
+      if (a.kind === "typed") {
+        const v = a.v ?? "";
+        if (v === "__cancel__") throw new Cancelled();
+        this.sign();
+        const typed = v.startsWith("yes:") ? v.slice(4).trim() : "";
+        if (typed.length >= 2) { show(typed.slice(0, 60)); this.ui.setCandidate(null); return name; }
+        gate = this.newGate();
+        this.typing = false;                       // "say it again": back to listening
+        await this.say("name_again");
+        continue;
+      }
+      if (this.typing) continue;                   // they started typing: what the microphone picked up no longer matters
+      const f = a.r?.field as { answer?: string | null; name?: string | null } | null | undefined;
+      if (f?.name || f?.answer) this.sign();       // chatter in the room is not a sign that this patient is still here
+      if (f?.name) { show(correctName(name, f.name)); quiet = 0; await this.say("name_fixed"); }
+      else if (f?.answer === "yes") { this.ui.setCandidate(null); return name; }
+      else if (f?.answer === "no") { quiet = 0; await this.say("name_again"); }
+      else { if (++quiet === 2) await this.say("name_edit"); await this.stillThere(); }
+    }
   }
 
   // ── the conversation ──────────────────────────────────────────────────────
@@ -264,6 +316,7 @@ export class KioskFlow {
         this.mic = await ensureMic();
         if (!this.mic) this.ui.setHeard({ kind: "offline", why: "mic" });
         void startWebcam();                    // warm the camera up while the patient answers questions
+        if (this.mic) void transcribe(wakeUpClip(), "");
       }
       this.ui.setVoiceMode(this.mic && !this.demo ? "voice" : "typing");
 
@@ -274,7 +327,7 @@ export class KioskFlow {
           step: "name", preface: "welcome", prompt: "ask_name", retry: "name_retry", typeIt: "name_type", hint: "name",
           fromSpeech: (r) => (typeof r.field === "string" && r.field ? r.field : null),
           fromTyped: (s) => { const t = s.trim(); return t.length >= 2 ? t.slice(0, 60) : null; },
-          onHeard: async (n) => { this.ui.setCandidate(n); this.editDetails({ name: n }); return this.yesNo(); },
+          confirm: (n) => this.confirmName(n),
         });
         this.editDetails({ name: name ?? "" });
 

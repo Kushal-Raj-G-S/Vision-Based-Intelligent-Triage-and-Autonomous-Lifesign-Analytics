@@ -1,0 +1,30 @@
+// Talks to the real /kiosk page like a patient: a hidden Edge window whose microphone plays the given recordings, one per question.
+// The camera, the scan and saving are replaced by stubs, so nothing is measured or stored. Needs the dashboard, backend and speech servers.
+//   node tools/kiosk_talk_test.mjs <folder with mp3 answers> <answer,answer,...>      "noise" = 1.5 s of room noise, "quiet" = say nothing, "edit:New Name" = correct it on the screen
+import { spawn } from "node:child_process"; import { mkdtempSync, readFileSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
+const [dir, list] = process.argv.slice(2), answers = list.split(","), prof = mkdtempSync(join(tmpdir(), "kiosk-")), port = 9300 + Math.floor(Math.random() * 600), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const edge = spawn("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--use-fake-ui-for-media-stream", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "--window-size=1366,768", "about:blank"], { stdio: "ignore" });
+let tab; for (let i = 0; i < 40 && !tab; i++) { await sleep(300); try { tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === "page"); } catch { /* starting */ } }
+const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; }); let id = 0; const wait = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result); wait.delete(d.id); };
+const cmd = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); }), js = async (expression) => (await cmd("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true })).result?.value;
+const clips = Object.fromEntries([...new Set(answers)].filter((a) => a !== "noise" && a !== "quiet" && !a.startsWith("edit:")).map((a) => [a, readFileSync(join(dir, a + ".mp3")).toString("base64")]));
+await cmd("Page.enable"); await cmd("Runtime.enable"); await cmd("Emulation.setFocusEmulationEnabled", { enabled: true });
+await cmd("Page.addScriptToEvaluateOnNewDocument", { source: `
+  const CLIPS=${JSON.stringify(clips)}; window.LOG=[]; const T0=performance.now(); window.log=(s)=>LOG.push(((performance.now()-T0)/1000).toFixed(1)+'s  '+s);
+  let ctx,out; const mic=()=>{ if(!ctx){ctx=new AudioContext();out=ctx.createMediaStreamDestination();const n=ctx.createBufferSource(),b=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.002;n.buffer=b;n.loop=true;n.connect(out);n.start()} return out.stream.clone() };
+  navigator.mediaDevices.getUserMedia=async()=>mic();
+  window.SAY=async(k)=>{ mic(); await ctx.resume(); log('   PATIENT: '+k); let buf; if(k==='noise'){buf=ctx.createBuffer(1,ctx.sampleRate*1.5,ctx.sampleRate);const d=buf.getChannelData(0);let v=0;for(let i=0;i<d.length;i++){v=.97*v+.03*(Math.random()*2-1);d[i]=v*1.2}} else buf=await ctx.decodeAudioData(Uint8Array.from(atob(CLIPS[k]),c=>c.charCodeAt(0)).buffer); const s=ctx.createBufferSource();s.buffer=buf;s.connect(out);s.start() };
+  const real=window.fetch; window.fetch=(u,o)=>{ const p=String(u); if(/start_webcam|release_camera|scan.begin|generate_report|triage_run/.test(p)) return Promise.resolve(new Response('{"success":true}',{headers:{'Content-Type':'application/json'}})); if(/5002.status/.test(p)) return Promise.resolve(new Response('{"face_detected":false}',{headers:{'Content-Type':'application/json'}})); return real(u,o) };
+  addEventListener('DOMContentLoaded',()=>{ const q=(s)=>document.querySelector(s)?.innerText?.replace(/\\n/g,' ')||''; let a='',b='',c='',n=''; setInterval(()=>{ const h=q('h2'),f=q('footer .kiosk-glass > span:last-child'),e=q('.kiosk-heard-q')||(/catch that|aren/.test(q('.kiosk-heard'))?'('+q('.kiosk-heard')+')':''),v=document.querySelector('[aria-label^="Your name, tap"]')?.value||''; if(f!==a){a=f;f.trim()&&log('SONIA: '+f)} if(e!==b){b=e;e&&log('   heard '+e)} if(v!==n){n=v;v&&log('   name on screen: '+v)} if(h!==c){c=h;log('[screen] '+h)} },50) });` });
+await cmd("Page.navigate", { url: "http://localhost:3000/kiosk" }); await sleep(4500); await js("document.querySelector('main').click();1");
+let k = 0, end = Date.now() + 85000;
+while (Date.now() < end) {
+  await sleep(120); const s = await js("({l:!!document.querySelector('.kiosk-heard.live'),h:document.querySelector('h2')?.innerText||''})"); if (!s) continue;
+  if (/correct\?|see you/i.test(s.h)) break;
+  if (s.l && k < answers.length) { const a = answers[k++]; if (a.startsWith("edit:")) {              // tap the name, noise in the room while typing, then press yes
+      await js(`(()=>{const e=document.querySelector('[aria-label^="Your name, tap"]');e.focus();log('   PATIENT taps the name and types');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(a.slice(5))});e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+      await js("SAY('noise')"); await sleep(3500); await js("log('   PATIENT presses yes  ('+(/Using the screen/.test(document.body.innerText)?'microphone off':'MICROPHONE STILL ON')+')');[...document.querySelectorAll('button')].find(b=>/that.s right/i.test(b.innerText)).click();1"); await sleep(300); continue;
+    }
+    if (a !== "quiet") { await sleep(250); await js(`SAY(${JSON.stringify(a)})`); } for (let i = 0; i < 130; i++) { await sleep(100); if (!(await js("!!document.querySelector('.kiosk-heard.live')"))) break; } }
+}
+await sleep(600); console.log((await js("LOG")).join("\n")); console.log("ON THE CHECK SCREEN:", await js("[...document.querySelectorAll('input,select,textarea')].map(e=>e.value).join(' | ')")); ws.close(); edge.kill(); await sleep(500); try { rmSync(prof, { recursive: true, force: true }); } catch { /* still closing */ } process.exit(0);

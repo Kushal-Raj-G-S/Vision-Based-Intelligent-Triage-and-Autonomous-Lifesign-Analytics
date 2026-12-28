@@ -23,17 +23,26 @@ import torch
 import whisper
 from flask import Flask, jsonify, request
 
-MODEL_NAME = os.getenv("WHISPER_MODEL", "turbo")     # large-v3-turbo: ~1.6 GB, fast, accurate
 PORT = int(os.getenv("STT_PORT", "5003"))
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+# turbo (large-v3-turbo) is the accurate one, but without the NVIDIA card it needs over 30 s per answer and the kiosk gives up on
+# voice. small.en answers in about 2 s on the processor: less accurate, but the conversation still works.
+MODEL_NAME = os.getenv("WHISPER_MODEL") or ("turbo" if DEVICE == "cuda" else "small.en")
 
 PROMPTS = {
     # A short in-domain prompt biases Whisper toward the vocabulary it should expect.
+    # A list of 30 common surnames was tried here and did not help: 19 of 40 unfamiliar names right with and without it, and names heard
+    # through noise got worse. Bhat/Bhatt and Naik/Nayak sound the same, so the kiosk lets people spell or type the name instead.
     "name": "Patient registration at a hospital in India. The patient says their name, for example Manoj Kumar, "
-            "Priya Sharma, Aarav Mehta, Lakshmi Narayanan, Karthik, Ananya, Mohammed Irfan, Fatima, Gurpreet Singh.",
+            "Priya Sharma, Aarav Mehta, Lakshmi Narayanan, Karthik, Ananya, Mohammed Irfan, Fatima, Gurpreet Singh, Kushal Raj G S, Ramesh K V, "
+            "Suresh Gowda, Vishwanath Hegde, Deepa Shetty.",
     "age": "The patient says their age in years, for example thirty four, sixty one, eight, or two months.",
     "sex": "The patient says male, female, other, or prefer not to say.",
     "yesno": "The patient answers yes or no.",
+    # No example names or spellings here, on purpose: noise came back as "Manoj Kumar", which would overwrite a name that was right, and with
+    # "K-A-R-T-H-I-K" as an example a patient spelling K-U-S-H-A-L was heard as K-U-S-H-A-R-T-H-I-K.
+    "confirm": "Patient registration at a hospital in India. Is the name right? The patient answers yes, or no, or says the name again, or "
+               "spells it letter by letter.",
     "complaint": "The patient describes in their own words what is wrong, for example chest pain, fever, headache, "
                  "stomach ache, breathing difficulty, an injury or dizziness.",
 }
@@ -55,7 +64,7 @@ except Exception as _exc:
 
 app = Flask(__name__)
 
-from stt_parse import PARSERS  # noqa: E402  (pure functions, unit-tested)
+from stt_parse import PARSERS, drop_invented  # noqa: E402  (pure functions, unit-tested)
 
 
 def _to_16k_mono(data, sr):
@@ -91,6 +100,7 @@ def transcribe():
     t0 = time.time()
     res = model.transcribe(audio, language="en", fp16=(DEVICE == "cuda"), temperature=0.0,
                            condition_on_previous_text=False, initial_prompt=PROMPTS.get(hint),
+                           sample_len=120 if hint == "complaint" else 72,      # on noise the model can ramble for 10 s and more
                            no_speech_threshold=0.6, logprob_threshold=-1.0)
     text = (res.get("text") or "").strip()
     segs = res.get("segments") or []
@@ -100,6 +110,7 @@ def transcribe():
     else:
         no_speech, avg_lp = 1.0, -3.0
     confidence = float(np.clip((1.0 - no_speech) * np.exp(avg_lp), 0.0, 1.0))   # ~ per-token probability
+    text = drop_invented(text, PROMPTS.get(hint, ""), confidence)
     field = None
     if text and hint in PARSERS:
         parsed = PARSERS[hint](text)

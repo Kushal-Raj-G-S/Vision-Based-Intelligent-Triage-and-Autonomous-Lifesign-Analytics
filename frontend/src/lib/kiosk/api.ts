@@ -97,19 +97,24 @@ export interface SttResult {
 }
 
 /** null = the speech server is not available (the kiosk then falls back to typing). */
-export async function transcribe(wav: Blob, hint: string): Promise<SttResult | null> {
+/** `signal`: the patient answered on the screen, so stop waiting for what was heard (noise can take the model many seconds). */
+export async function transcribe(wav: Blob, hint: string, signal?: AbortSignal): Promise<SttResult | null> {
   const fd = new FormData();
   fd.append("audio", wav, "clip.wav");
   fd.append("hint", hint);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
+  const stop = () => ctrl.abort();
+  signal?.addEventListener("abort", stop);
   try {
+    if (signal?.aborted) return null;
     const res = await fetch(`${BACKEND_URL}/api/stt`, { method: "POST", body: fd, signal: ctrl.signal });
     if (!res.ok) return null;
     return (await res.json()) as SttResult;
   } catch {
     return null;
   } finally {
+    signal?.removeEventListener("abort", stop);
     clearTimeout(timer);
   }
 }

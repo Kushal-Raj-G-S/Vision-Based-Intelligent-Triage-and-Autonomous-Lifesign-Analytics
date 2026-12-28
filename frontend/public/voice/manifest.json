@@ -128,8 +128,24 @@
   "when": "end"
  },
  "name_check": {
-  "text": "Please check your name on the screen. Is that right?",
-  "when": "name heard, waiting for yes/no"
+  "text": "Is that right? You can say yes, or say it again.",
+  "when": "name heard, waiting for yes / a correction"
+ },
+ "name_fixed": {
+  "text": "Got it. Is it right now?",
+  "when": "name corrected by voice"
+ },
+ "name_again": {
+  "text": "Sorry about that. Please say it again, or spell it for me.",
+  "when": "patient said no"
+ },
+ "name_edit": {
+  "text": "You can also tap the name on the screen to correct it.",
+  "when": "nothing useful heard twice"
+ },
+ "still_there": {
+  "text": "Are you still there? Touch the screen, or say something, to carry on.",
+  "when": "a minute without any answer"
  },
  "ask_age": {
   "text": "Thank you. And how old are you?",

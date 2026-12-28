@@ -25,4 +25,4 @@ export class SpeechGate {
 }
 
 /** How long a silence means "finished". Short answers come back quickly; a complaint has thinking pauses. */
-export const SILENCE_MS: Record<string, number> = { yesno: 550, sex: 600, age: 700, name: 900, complaint: 1400 };
+export const SILENCE_MS: Record<string, number> = { yesno: 550, confirm: 1100, sex: 600, age: 700, name: 900, complaint: 1400 };

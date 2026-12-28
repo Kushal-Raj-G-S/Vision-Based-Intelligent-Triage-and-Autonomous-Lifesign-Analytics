@@ -168,6 +168,13 @@ export async function recordUtterance(stream: MediaStream, opts: RecordOptions =
   try { return await toWav16k(new Blob(chunks, { type: rec.mimeType || "audio/webm" })); } catch { return null; }
 }
 
+/** A second of faint noise. Sent while the welcome line plays: after a pause the graphics card sleeps, and the first answer took ~5 s. */
+export function wakeUpClip(): Blob {
+  const pcm = new Float32Array(16000);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = (Math.random() * 2 - 1) * 0.02;
+  return wav16k(pcm);
+}
+
 // ── WAV encoding ────────────────────────────────────────────────────────────────
 async function toWav16k(blob: Blob): Promise<Blob> {
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -180,7 +187,10 @@ async function toWav16k(blob: Blob): Promise<Blob> {
   src.buffer = decoded;
   src.connect(off.destination);
   src.start();
-  const mono = (await off.startRendering()).getChannelData(0);
+  return wav16k((await off.startRendering()).getChannelData(0));
+}
+
+function wav16k(mono: Float32Array): Blob {
   const pcm = new DataView(new ArrayBuffer(44 + mono.length * 2));
   const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) pcm.setUint8(o + i, s.charCodeAt(i)); };
   w(0, "RIFF"); pcm.setUint32(4, 36 + mono.length * 2, true); w(8, "WAVE"); w(12, "fmt ");

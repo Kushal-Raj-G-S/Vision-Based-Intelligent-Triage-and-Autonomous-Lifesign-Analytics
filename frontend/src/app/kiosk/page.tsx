@@ -110,18 +110,38 @@ function Orb({ state, level }: { state: "idle" | "speaking" | "listening"; level
   return <div className={`kiosk-orb ${state}`} style={{ ["--lvl" as string]: level }} aria-hidden />;
 }
 
-function TypedField({ placeholder, type = "text", onSubmit, cta = "Continue", multiline = false }: {
-  placeholder: string; type?: string; onSubmit: (v: string) => void; cta?: string; multiline?: boolean;
+/** "Is that right?": the heard name can be fixed right where it is shown. */
+function NameCheck({ name, onYes, onAgain, onTyping }: { name: string; onYes: (v: string) => void; onAgain: () => void; onTyping: () => void }) {
+  const [v, setV] = useState(name);
+  const ok = v.trim().length >= 2;
+  return (
+    <div className="kiosk-glass rounded-3xl p-6 flex flex-col gap-5">
+      <label className="flex flex-col gap-2">
+        <span className="kiosk-dim text-lg">I heard</span>
+        <input className="kiosk-input kiosk-title" style={{ fontSize: "2.4rem", minHeight: "5rem" }} value={v} aria-label="Your name, tap to correct it" autoComplete="off"
+               onFocus={onTyping} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && ok) onYes(v.trim()); }} />
+      </label>
+      <p className="kiosk-dim text-lg">Say yes, say it again, spell it letter by letter, or tap the name to correct it.</p>
+      <div className="flex gap-3">
+        <button className="kiosk-btn primary flex-1" disabled={!ok} onClick={() => onYes(v.trim())}>Yes, that&apos;s right</button>
+        <button className="kiosk-btn flex-1" onClick={onAgain}>No, say it again</button>
+      </div>
+    </div>
+  );
+}
+
+function TypedField({ placeholder, type = "text", onSubmit, onTyping, cta = "Continue", multiline = false }: {
+  placeholder: string; type?: string; onSubmit: (v: string) => void; onTyping: () => void; cta?: string; multiline?: boolean;
 }) {
   const [v, setV] = useState("");
   const go = () => { if (v.trim()) onSubmit(v.trim()); };
   return (
     <div className="flex flex-col gap-3">
       {multiline ? (
-        <textarea className="kiosk-input" rows={3} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} />
+        <textarea className="kiosk-input" rows={3} value={v} placeholder={placeholder} onFocus={onTyping} onChange={(e) => setV(e.target.value)} />
       ) : (
         <input className="kiosk-input" type={type} inputMode={type === "number" ? "numeric" : undefined} value={v} placeholder={placeholder}
-               onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
+               onFocus={onTyping} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
       )}
       <button className="kiosk-btn primary" onClick={go} disabled={!v.trim()}>{cta}</button>
     </div>
@@ -238,6 +258,8 @@ export default function KioskPage() {
   const resetIn = Math.max(0, TOKEN_SCREEN_SECONDS - Math.floor((now - tokenAt) / 1000));
 
   const submit = (v: string) => flowRef.current?.submit(v);
+  const typing = () => flowRef.current?.startTyping();
+  const sign = () => flowRef.current?.sign();
   const orbState = listening ? "listening" : speaking ? "speaking" : "idle";
   const showCamera = step === "position" || step === "countdown" || step === "scan";
   const activeIdx = STEP_ORDER.findIndex((s) => s.id.includes(step));
@@ -268,7 +290,7 @@ export default function KioskPage() {
 
   // ───────────────────────────── guided screens ─────────────────────────────
   return (
-    <main className="kiosk-root flex flex-col">
+    <main className="kiosk-root flex flex-col" onKeyDownCapture={sign} onPointerDownCapture={sign} onInputCapture={sign}>
       <header className="flex items-center justify-between px-8 pt-6">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -347,17 +369,10 @@ export default function KioskPage() {
             <div className="kiosk-eyebrow">Step 1 of 4 · Your details</div>
             <h2 className="kiosk-title text-5xl">What&apos;s your name?</h2>
             {candidate ? (
-              <div className="kiosk-glass rounded-3xl p-6 flex flex-col gap-5">
-                <div className="kiosk-dim text-lg">I heard</div>
-                <div className="kiosk-title text-5xl">{candidate}</div>
-                <div className="flex gap-3">
-                  <button className="kiosk-btn primary flex-1" onClick={() => submit("yes")}>Yes, that&apos;s right</button>
-                  <button className="kiosk-btn flex-1" onClick={() => submit("no")}>No, try again</button>
-                </div>
-              </div>
+              <NameCheck key={candidate} name={candidate} onYes={(v) => submit(`yes:${v}`)} onAgain={() => submit("again")} onTyping={typing} />
             ) : (<>
               <p className="kiosk-dim text-xl">Say it out loud, or type it below.</p>
-              <TypedField placeholder="Your full name" onSubmit={submit} />
+              <TypedField placeholder="Your full name" onSubmit={submit} onTyping={typing} />
             </>)}
           </>)}
 
@@ -365,7 +380,7 @@ export default function KioskPage() {
             <div className="kiosk-eyebrow">Step 1 of 4 · Your details</div>
             <h2 className="kiosk-title text-5xl">How old are you?</h2>
             <p className="kiosk-dim text-xl">Say your age, or type it.</p>
-            <TypedField placeholder="Age in years" type="number" onSubmit={submit} />
+            <TypedField placeholder="Age in years" type="number" onSubmit={submit} onTyping={typing} />
           </>)}
 
           {step === "sex" && (<>
@@ -383,7 +398,7 @@ export default function KioskPage() {
             <div className="kiosk-eyebrow">Step 1 of 4 · Your details</div>
             <h2 className="kiosk-title text-5xl">What brings you in today?</h2>
             <p className="kiosk-dim text-xl">Tell me in your own words, or type it. You can skip this.</p>
-            <TypedField placeholder="For example: chest pain, fever, headache…" multiline onSubmit={submit} />
+            <TypedField placeholder="For example: chest pain, fever, headache…" multiline onSubmit={submit} onTyping={typing} />
             <button className="kiosk-btn" onClick={() => submit("__skip__")}>Skip</button>
           </>)}
 
