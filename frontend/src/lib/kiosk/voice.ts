@@ -3,6 +3,7 @@
 // Nothing here synthesises speech at run time, so the voice never changes mid-sentence.
 
 import { VOICE_BACKUP, VOICE_PRIMARY } from "./config";
+import { SpeechGate } from "./speech";
 
 // ── captions (what is being said, for subtitles / accessibility) ────────────────
 let captions: Record<string, { text: string; when: string }> = {};
@@ -10,9 +11,20 @@ export async function loadCaptions(): Promise<void> {
   try {
     const r = await fetch("/voice/manifest.json");
     if (r.ok) captions = await r.json();
+    void preload(Object.keys(captions).filter((id) => !/^(tok_|wait_\d|ahead_)/.test(id)));
   } catch { /* captions are a nicety; speech still works without them */ }
 }
 export const captionFor = (id: string): string => captions[id]?.text ?? "";
+
+// Clips are fetched once when the page opens: loading each one as it is needed adds a pause before every sentence.
+const ready = new Map<string, string>();
+async function preload(ids: string[]): Promise<void> {
+  await Promise.all(ids.map(async (id) => {
+    const url = `${VOICE_PRIMARY}/${id}.mp3`;
+    if (ready.has(url)) return;
+    try { const r = await fetch(url); if (r.ok) ready.set(url, URL.createObjectURL(await r.blob())); } catch { /* played from the server instead */ }
+  }));
+}
 
 // ── speaking ─────────────────────────────────────────────────────────────────────
 type SpeakListener = (speaking: boolean, id: string | null) => void;
@@ -34,7 +46,7 @@ export function stopSpeaking(): void {
 
 function playUrl(url: string, gen: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const a = new Audio(url);
+    const a = new Audio(ready.get(url) ?? url);
     current = a;
     a.onended = () => resolve(true);
     a.onerror = () => resolve(false);
@@ -60,7 +72,7 @@ export async function say(id: string): Promise<void> {
   if (gen === generation) { current = null; emit(false, null); }
 }
 
-export async function sayAll(ids: string[], gapMs = 120): Promise<void> {
+export async function sayAll(ids: string[], gapMs = 60): Promise<void> {
   for (const id of ids) {
     await say(id);
     await new Promise((r) => setTimeout(r, gapMs));
@@ -129,10 +141,9 @@ export interface RecordOptions {
 }
 
 /** Record ONE spoken answer. Resolves with a 16 kHz mono WAV, or null if nothing was said
- *  (or it was aborted). Speech start/stop is detected with an adaptive energy threshold: the
- *  room's noise floor is measured over the first ~400 ms and speech must clearly exceed it. */
+ *  (or it was aborted). Start and end of speech: speech.ts. */
 export async function recordUtterance(stream: MediaStream, opts: RecordOptions = {}): Promise<Blob | null> {
-  const { startTimeoutMs = 7000, silenceMs = 1300, maxMs = 12000, onLevel, signal } = opts;
+  const { startTimeoutMs = 7000, silenceMs = 800, maxMs = 12000, onLevel, signal } = opts;
   const an = makeAnalyser(stream);
   const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
   const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
@@ -140,25 +151,14 @@ export async function recordUtterance(stream: MediaStream, opts: RecordOptions =
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   rec.start(100);
 
-  const t0 = performance.now();
-  let floor = 0, floorN = 0, speaking = false, lastVoice = 0, spokeAt = 0;
+  const gate = new SpeechGate(performance.now(), { startTimeoutMs, silenceMs, maxMs });
   const result = await new Promise<boolean>((resolve) => {
     const tick = setInterval(() => {
-      const now = performance.now();
       const level = an.rms();
       onLevel?.(Math.min(1, level * 12));
-      if (now - t0 < 400) { floor += level; floorN++; return; }          // calibrate the noise floor
-      const thr = Math.max(0.018, (floor / Math.max(1, floorN)) * 3.2);
-      if (level > thr) {
-        if (!speaking) { speaking = true; spokeAt = now; }
-        lastVoice = now;
-      }
-      const aborted = signal?.aborted;
-      if (aborted) { clearInterval(tick); resolve(false); return; }
-      if (!speaking && now - t0 > startTimeoutMs) { clearInterval(tick); resolve(false); return; }
-      if (speaking && now - lastVoice > silenceMs && now - spokeAt > 350) { clearInterval(tick); resolve(true); return; }
-      if (now - t0 > maxMs) { clearInterval(tick); resolve(speaking); }
-    }, 50);
+      const state = signal?.aborted ? "nothing" : gate.update(level, performance.now());
+      if (state === "done" || state === "nothing") { clearInterval(tick); resolve(state === "done"); }
+    }, 40);
   });
 
   await new Promise<void>((r) => { rec.onstop = () => r(); rec.stop(); });

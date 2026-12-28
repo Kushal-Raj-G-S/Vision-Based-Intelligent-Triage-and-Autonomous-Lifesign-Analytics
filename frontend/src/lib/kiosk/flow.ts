@@ -17,6 +17,7 @@ import { assessPosition, ISSUE_PROMPT, PromptThrottle, StableTimer, type Issue }
 import {
   captionFor, ensureMic, recordUtterance, releaseMic, say as speak, startTalkMonitor, stopSpeaking, unlockAudio,
 } from "./voice";
+import { SILENCE_MS } from "./speech";
 
 export type Step =
   | "idle" | "name" | "age" | "sex" | "complaint" | "review"
@@ -123,7 +124,7 @@ export class KioskFlow {
   }
 
   private async sayAll(ids: string[]): Promise<void> {
-    for (const id of ids) { await this.say(id); await sleepMs(110); }
+    for (const id of ids) { await this.say(id); await sleepMs(40); }
   }
 
   private async status(): Promise<KioskStatus | null> {
@@ -151,7 +152,7 @@ export class KioskFlow {
     this.ui.setHeard(null);
     this.ui.setListening(true);
     try {
-      const wav = await recordUtterance(this.mic, { onLevel: (l) => this.ui.setLevel(l), signal });
+      const wav = await recordUtterance(this.mic, { onLevel: (l) => this.ui.setLevel(l), signal, silenceMs: SILENCE_MS[hint] });
       if (signal.aborted || this.cancelled) return null;          // the patient typed instead
       if (!wav) { this.ui.setHeard({ kind: "none" }); return null; }
       this.ui.setListening(false);
@@ -418,7 +419,9 @@ export class KioskFlow {
     await this.say("done");
     const last = this.lastStatus;
     if (!this.demo) { await generateReport(); await releaseCamera(); }
-    const weak = !this.demo && !(last && last.bpm > 0);
+    // A second 90 s scan only when NOTHING was measured. With breathing measured but the pulse unsure, the patient gets the
+    // number now and the record goes to manual review (agents/tools.py), instead of sitting through it all again.
+    const weak = !this.demo && !(last && (last.bpm > 0 || last.rr > 0));
     if (weak && this.attempt < 1) {
       this.attempt++;
       await this.sayAll(["weak_signal", "retry"]);

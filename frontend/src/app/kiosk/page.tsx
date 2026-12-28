@@ -275,7 +275,7 @@ export default function KioskPage() {
           <img src="/vital_logo.png" alt="" width={40} height={40} className="rounded-lg" />
           <span className="kiosk-title text-2xl">VITAL</span>
         </div>
-        <ol className="hidden md:flex items-center gap-2" aria-label="Progress">
+        <ol className="hidden xl:flex items-center gap-2" aria-label="Progress">
           {STEP_ORDER.map((s, i) => (
             <li key={s.label} className={`kiosk-chip ${i < activeIdx ? "good" : i === activeIdx ? "" : "kiosk-dim"}`} aria-current={i === activeIdx ? "step" : undefined}
                 style={i === activeIdx ? { borderColor: "var(--brand)", color: "var(--brand)" } : undefined}>
@@ -307,9 +307,9 @@ export default function KioskPage() {
                 <ellipse className={`kiosk-oval ${issue === "ok" || step === "scan" ? "ok" : "adjust"}`} cx="200" cy="140" rx="82" ry="108" fill="none" strokeWidth="4" />
                 {step === "scan" && (
                   /* scan progress travels round the oval, starting at the top */
-                  <ellipse cx="200" cy="140" rx="82" ry="108" fill="none" stroke="var(--brand)" strokeWidth="7" strokeLinecap="round"
+                  <path d="M200 32a82 108 0 0 1 0 216a82 108 0 0 1 0 -216" fill="none" stroke="var(--brand)" strokeWidth="7" strokeLinecap="round"
                            pathLength={100} strokeDasharray={`${scan.calibrated ? Math.min(100, (scan.elapsed / (demo ? 12 : SCAN_SECONDS)) * 100) : 0} 100`}
-                           transform="rotate(-90 200 140)" style={{ transition: "stroke-dasharray 0.4s linear" }} />
+                           style={{ transition: "stroke-dasharray 0.4s linear" }} />
                 )}
               </svg>
               {step === "scan" && (

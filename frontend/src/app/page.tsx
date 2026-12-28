@@ -64,6 +64,9 @@ interface Metrics {
 }
 
 const BACKEND_URL = "http://127.0.0.1:5002";
+// Set while THIS page runs a scan. A kiosk scan on the same camera must not make an open dashboard release the camera and
+// file a second patient when its own countdown ends.
+const OWN_SCAN = "vital-own-scan";
 // Proof-of-concept report for one reading (backend finds its poc/patients/<name>/<run>/report.html).
 const reportHref = (p: { id: string; name?: string; timestamp?: string; video_path?: string }) =>
   `${BACKEND_URL}/api/patients/${encodeURIComponent(p.id)}/report?name=${encodeURIComponent(p.name || '')}` +
@@ -292,7 +295,7 @@ export default function Home() {
 
   // Countdown timer (SESSION_WINDOW_SEC) — starts when calibration_done flips true
   useEffect(() => {
-    if (metrics.calibration_done && metrics.is_live) {
+    if (metrics.calibration_done && metrics.is_live && sessionStorage.getItem(OWN_SCAN)) {
       // Start countdown if not already running
       if (timerRef.current === null && sessionTimer <= SESSION_WINDOW_SEC && !reportFetchedRef.current) {
         timerRef.current = setInterval(() => {
@@ -355,8 +358,9 @@ export default function Home() {
   // signal, so trigger on that instead of leaving it purely manual.
   useEffect(() => {
     if (metrics.status === 'VIDEO_ENDED' && !metrics.is_live) {
-      if (!videoTriageFetchedRef.current && sawSourceRef.current) {
+      if (!videoTriageFetchedRef.current && sawSourceRef.current && sessionStorage.getItem(OWN_SCAN)) {
         videoTriageFetchedRef.current = true;
+        sessionStorage.removeItem(OWN_SCAN);
         // Same synchronous-flip reasoning as the live countdown above --
         // disable the manual Kickoff button immediately, not after the
         // report fetch resolves, so a manual click can't race this and
@@ -556,6 +560,7 @@ export default function Home() {
 
   const handleStartWebcam = async () => {
     setUploadMessage({ text: '', type: '' });
+    sessionStorage.setItem(OWN_SCAN, '1');
     try {
       const res = await fetch(`${BACKEND_URL}/start_webcam`, {
         method: 'POST',
@@ -578,6 +583,7 @@ export default function Home() {
 
   const handleStartUploadedVideo = async () => {
     setUploadMessage({ text: '', type: '' });
+    sessionStorage.setItem(OWN_SCAN, '1');
     if (!selectedUploadedVideo) {
       setUploadMessage({ text: 'No uploaded video selected.', type: 'error' });
       return;
@@ -603,6 +609,7 @@ export default function Home() {
 
   const handleReleaseCamera = async () => {
     try {
+      sessionStorage.removeItem(OWN_SCAN);
       await fetch(`${BACKEND_URL}/release_camera`, { method: 'POST' });
       setUploadMessage({ text: 'Optical hardware released.', type: 'success' });
     } catch (e) {

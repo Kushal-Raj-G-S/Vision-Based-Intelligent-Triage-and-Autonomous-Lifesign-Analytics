@@ -1,8 +1,10 @@
 """Pre-render every FIXED kiosk line once, in the primary and backup voice.
 Dynamic lines (the person's name, results) are NOT here — they need run-time synthesis."""
-import asyncio, json
+import asyncio, json, shutil, sys
 from pathlib import Path
 import edge_tts
+import numpy as np
+import soundfile as sf
 
 HERE = Path(__file__).parent
 CFG = json.load(open(HERE / "voice_config.json"))
@@ -10,7 +12,7 @@ CFG = json.load(open(HERE / "voice_config.json"))
 # id -> (text, when it plays)
 P = {
  # --- welcome & name ---
- "welcome":        ("Hello, and welcome. I'm going to take a quick, contactless health check. It takes about a minute and a half, and you won't need to touch anything.", "session start"),
+ "welcome":        ("Hello, and welcome. I'll guide you through a quick health check. It takes about three minutes.", "session start"),
  "ask_name":       ("To begin, could you please tell me your name?", "after welcome"),
  "name_retry":     ("Sorry, I didn't quite catch that. Could you say your name once more?", "STT empty/low confidence, 1st time"),
  "name_type":      ("No problem. You can type your name on the screen instead.", "STT failed twice / mic unavailable"),
@@ -83,8 +85,18 @@ for k in range(0, 16):
                        f"{k} ahead")
 
 
+def trim(f, before=0.03, after=0.07):
+    """The service adds ~0.2 s of silence before and 0.35-1.3 s after every line. In a conversation that is dead air."""
+    x, fs = sf.read(str(f)); x = x if x.ndim == 1 else x.mean(1); n = int(0.01 * fs)
+    on = np.flatnonzero(np.convolve(np.abs(x), np.ones(n) / n, "same") > 0.004)
+    x = x[max(0, on[0] - int(before * fs)):on[-1] + int(after * fs)].copy(); k = int(0.02 * fs); x[-k:] *= np.linspace(1, 0, k)
+    sf.write(str(f), x, fs, format="MP3")
+
+
 async def render(tag, v):
-    out = HERE / "prompts" / tag; out.mkdir(parents=True, exist_ok=True)
+    out = HERE / "prompts" / tag
+    if "--fresh" in sys.argv: shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
     sem = asyncio.Semaphore(8)
 
     async def one(pid, text):
@@ -94,7 +106,7 @@ async def render(tag, v):
         async with sem:
             for attempt in range(4):
                 try:
-                    await edge_tts.Communicate(text, v["voice"], rate=v["rate"], pitch=v["pitch"]).save(str(f)); return
+                    await edge_tts.Communicate(text, v["voice"], rate=v["rate"], pitch=v["pitch"]).save(str(f)); trim(f); return
                 except Exception as e:
                     if attempt == 3: print("FAILED", tag, pid, str(e)[:80])
                     await asyncio.sleep(1.5 * (attempt + 1))
@@ -105,6 +117,6 @@ async def render(tag, v):
 
 async def main():
     await render("sonia_primary", CFG["primary"])
-    await render("neerja_backup", CFG["backup"])
+    if "--primary-only" not in sys.argv: await render("neerja_backup", CFG["backup"])
     json.dump({k: {"text": t, "when": w} for k, (t, w) in P.items()}, open(HERE/"prompts"/"manifest.json", "w"), indent=1, ensure_ascii=False)
 asyncio.run(main())

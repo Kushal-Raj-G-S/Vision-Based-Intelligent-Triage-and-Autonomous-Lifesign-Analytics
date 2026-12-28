@@ -1,6 +1,6 @@
 {
  "welcome": {
-  "text": "Hello, and welcome. I'm going to take a quick, contactless health check. It takes about a minute and a half, and you won't need to touch anything.",
+  "text": "Hello, and welcome. I'll guide you through a quick health check. It takes about three minutes.",
   "when": "session start"
  },
  "ask_name": {
