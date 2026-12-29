@@ -1485,6 +1485,9 @@ def triage_run_api():
     from core import clinical, guidelines
 
     vitals = get_vitals_dict(filepath)
+    # The models' picks did not agree on one pulse: the number means nothing (with no pulse at all they still answer
+    # 84-102), so it is not scored, not saved and not told to the AI.
+    hr_unsure = vitals.get('hr_sure') is False or bool(vitals.get('hr_checking'))
     assessment = clinical.assess(
         hr=float(vitals.get('bpm', 0) or 0),
         rr=float(vitals.get('rr', 0) or 0),
@@ -1493,11 +1496,10 @@ def triage_run_api():
         sqi=float(vitals.get('sqi', vitals.get('confidence', 0)) or 0),
         rr_confidence=float(vitals.get('rr_confidence', 0) or 0),
         age_years=intake.get('age'),          # kiosk intake; None (adult limits) from the dashboard
+        complaint=intake.get('complaint'),    # red-flag words (chest pain ...) are at least level 2
+        hr_sure=not hr_unsure,
     )
     grounding = guidelines.grounding_context(assessment)
-    # The models' picks did not agree on one pulse: the number means nothing (with no pulse at all they still answer
-    # 84-102), so it is neither saved nor told to the AI. The assessment above already asks for a manual review.
-    hr_unsure = vitals.get('hr_sure') is False or bool(vitals.get('hr_checking'))
     told = {k: v for k, v in vitals.items() if not k.startswith('bpm')} if hr_unsure else vitals
     if hr_unsure:
         told['bpm'] = 'not measured (signal unsure)'

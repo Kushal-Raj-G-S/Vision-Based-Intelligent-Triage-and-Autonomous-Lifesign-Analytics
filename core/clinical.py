@@ -33,6 +33,7 @@ Grounded in
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 log = logging.getLogger("vital.clinical")
@@ -80,6 +81,39 @@ AGE_BANDS = [
 # _RR_BAND_HI_CAP_HZ = 0.80 Hz). A threshold at or above these can never trigger.
 MEASURABLE_HR_MAX = 180.0
 MEASURABLE_RR_MAX = 48.0
+
+
+# ── Red-flag complaints ──────────────────────────────────────────────────────
+# What the patient SAYS can be more urgent than what the camera sees: chest pain with a normal pulse is still an
+# emergency. The ESI handbook places these "high-risk situations" at level 2 whatever the vital signs are. Fixed word
+# patterns, no AI. When the wording is ambiguous the rule errs towards urgent; only a plain "no chest pain" is ignored.
+RED_FLAGS = [
+    ("chest pain", r"chest\s+(?:\w+\s+){0,2}?(?:pain\w*|ache|aching|tight\w*|pressure|heav\w+|hurt\w*|discomfort|burning)"
+                   r"|(?:pain\w*|tight\w*|pressure|heaviness|hurt\w*|discomfort|ache|burning)\s+(?:\w+\s+){0,3}?chest|heart\s+attack"),
+    ("trouble breathing", r"(?:trouble|difficult\w*|problem\w*|hard|struggl\w+|unable|not\s+able|can\s*not|can'?t|couldn'?t)\s+(?:\w+\s+){0,2}?breath\w*"
+                          r"|short\w*\s+of\s+breath|breathless\w*|out\s+of\s+breath|breathing\s+(?:\w+\s+){0,2}?(?:difficult\w*|problem\w*|trouble|hard)|chok(?:e|ing)\b"),
+    ("fainting or loss of consciousness", r"faint(?:ed|ing|s)?\b|pass(?:ed|ing)?\s+out|black(?:ed|ing)?\s*out|unconscious\w*|los(?:t|s|ing)\s+(?:of\s+)?conscious\w*|collaps\w+"),
+    ("heavy bleeding", r"(?:heav\w+|severe\w*|lot\s+of|too\s+much|uncontroll\w+|non\s*-?\s*stop|continuous\w*)\s+(?:\w+\s+)?(?:bleed\w*|blood)"
+                       r"|bleed\w*\s+(?:\w+\s+){0,2}?(?:heav\w+|a\s+lot|badly|too\s+much|not\s+stop\w*|won'?t\s+stop)"
+                       r"|(?:vomit\w*|cough\w*|throw\w*\s+up)\s+(?:up\s+)?(?:some\s+)?blood"),
+    ("possible stroke", r"\bstroke\b|(?:face|mouth)\s+(?:is\s+|has\s+)?(?:droop\w*|twist\w*)|slurr\w+|(?:weak\w*|numb\w*|paraly\w+)\s+(?:\w+\s+){0,3}?(?:one|left|right)\s+side|(?:one|left|right)\s+side\s+(?:\w+\s+){0,4}?(?:weak\w*|numb\w*|paraly\w+)"),
+    ("seizure", r"seizure\w*|convulsion\w*|epilep\w+|(?:had|have|having|got|getting|get)\s+(?:a\s+fit|fits)\b"),
+    ("severe allergic reaction", r"anaphyla\w+|(?:throat|tongue)\s+(?:is\s+)?(?:swell\w*|swollen|clos\w+)|(?:swell\w*|swollen)\s+(?:\w+\s+){0,2}?(?:throat|tongue)"),
+    ("poisoning or overdose", r"overdos\w*|(?<!food )poison\w*|snake\s*-?\s*bit\w*"),
+    ("risk of self-harm", r"suicid\w*|kill(?:ing)?\s+myself|end(?:ing)?\s+my\s+life|want\s+to\s+die\b|harm(?:ing)?\s+myself|hurt(?:ing)?\s+myself"),
+]
+_NOT_THIS = re.compile(r"\b(?:no|without|denies|(?:do|does|did)\s*n[o']?t\s+have|have\s*n[o']?t\s+had|haven'?t\s+had|not\s+having|never\s+had)\s+(?:any\s+|a\s+|the\s+)?(?:severe\s+|heavy\s+)?$")
+
+
+def red_flags(complaint) -> list:
+    """Names of the red flags found in the patient's own words, e.g. ["chest pain"]. Empty when there are none."""
+    text = re.sub(r"\s+", " ", str(complaint or "").lower().replace("\u2019", "'"))
+    found = []
+    for part in re.split(r"[.,;!?\n]|\bbut\b", text):
+        for name, pattern in RED_FLAGS:
+            if name not in found and any(not _NOT_THIS.search(part[:m.start()]) for m in re.finditer(r"\b(?:" + pattern + ")", part)):
+                found.append(name)
+    return found
 
 
 def thresholds_for_age(age_years):
@@ -150,7 +184,37 @@ def _brady_term(value: float, threshold: float, span: float) -> float:
     return _clamp01((threshold - value) / span)
 
 
-def assess(
+def _priority(esi_level: int, shock_risk_score: float) -> int:
+    """Monotonic with the ESI band; the continuous risk breaks ties within a band, so the queue is not a flat 5-bucket sort."""
+    return max(1, min(100, int(round(_clamp01((6 - esi_level) / 5.0 * 0.7 + shock_risk_score / 100.0 * 0.3) * 100))))
+
+
+def assess(hr: float, rr: float, *args, complaint: str | None = None, hr_sure: bool = True, **kwargs) -> ClinicalAssessment:
+    """The assessment that drives the queue: the vital signs (`assess_vitals`) plus two fixed rules.
+
+    1. `hr_sure=False` (the pulse models did not agree on one rate): the number means nothing, so it is not scored as a
+       normal pulse. Level 3 with a manual check, exactly like a pulse that was not found at all.
+    2. A red-flag complaint (see RED_FLAGS) is at least level 2 and always checked by hand, however normal the vitals look.
+       It can only make a patient MORE urgent, never less.
+    """
+    result = assess_vitals(hr if hr_sure else 0.0, rr, *args, **kwargs)
+    if not hr_sure:
+        result.primary_diagnosis = "Heart rate not measured, manual check needed"
+        result.reasoning = ["The pulse signal was not clear enough to give one heart rate, so none was used. Level 3 until a "
+                            "member of staff has measured it by hand."]
+    flags = red_flags(complaint)
+    if flags:
+        result.reasoning.insert(0, f"The patient reported: {', '.join(flags)}. This is a high-risk complaint, so the patient is "
+                                   f"seen urgently whatever the camera measured.")
+        result.needs_manual_review = True
+        if result.esi_level > 2:
+            result.esi_level, result.esi_category = 2, ESI_LEVELS[2][0]
+            result.priority_score = _priority(2, result.shock_risk_score)
+            result.primary_diagnosis = f"High-risk complaint: {', '.join(flags)}"
+    return result
+
+
+def assess_vitals(
     hr: float,
     rr: float,
     hrv: float = 0.0,
@@ -160,7 +224,8 @@ def assess(
     age_years: float | None = None,
 ) -> ClinicalAssessment:
     """
-    Compute a deterministic ESI level + Compensated Shock assessment.
+    Deterministic ESI level + Compensated Shock assessment from the VITAL SIGNS only. Callers use assess() above, which
+    adds the patient's complaint and refuses to score a pulse the app is not sure of.
 
     Shock scoring — a real polynomial cross-correlation, not an AND-gate
     ────────────────────────────────────────────────────────────────────
@@ -313,13 +378,7 @@ def assess(
 
     esi_category, _ = ESI_LEVELS[esi_level]
 
-    # Priority score — monotonic with ESI band, but continuous risk breaks
-    # ties *within* a band so the queue is genuinely dynamic, not a flat
-    # 5-bucket sort.
-    priority_score = int(round(
-        _clamp01((6 - esi_level) / 5.0 * 0.7 + shock_risk_score / 100.0 * 0.3) * 100
-    ))
-    priority_score = max(1, min(100, priority_score))
+    priority_score = _priority(esi_level, shock_risk_score)
 
     if is_shock:
         primary_diagnosis = "Suspected Compensated Shock (Tachycardia + Tachypnea correlation)"
