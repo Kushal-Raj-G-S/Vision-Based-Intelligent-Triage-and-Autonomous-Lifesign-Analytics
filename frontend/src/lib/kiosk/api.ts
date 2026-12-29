@@ -31,6 +31,8 @@ export interface TriageResult {
   db_saved: boolean;
   message?: string;
   clinical_assessment?: { esi_level: number; is_shock: boolean; needs_manual_review?: boolean };
+  /** What was saved. A heart rate the app was not sure of is null, breathing that was not measured is 0. */
+  patient_record?: { heart_rate: number | null; heart_rate_unsure?: number | null; respiration: number | null };
 }
 
 export interface WaitingEntry {

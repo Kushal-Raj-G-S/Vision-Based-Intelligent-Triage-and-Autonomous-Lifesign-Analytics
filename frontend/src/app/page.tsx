@@ -23,9 +23,26 @@ interface PatientRecord {
   triage_summary: string;
   agent_output: string;
   heart_rate?: number;
+  /** measured, but the models did not agree on it: shown as 'not sure', never scored */
+  heart_rate_unsure?: number | null;
   respiration?: number;
   hrv?: number;
   stress_index?: number;
+  token?: string | null;
+  token_seq?: number | null;
+  status?: string | null;
+}
+
+/** Same order as the waiting-room board (web/routes.py _waiting_list): whoever is in the room today first - called, then sicker first, higher
+ *  priority first, first come first served. Everyone else (already seen, earlier days) comes after, newest first. */
+function boardOrder(rows: PatientRecord[]): PatientRecord[] {
+  const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const here = (p: PatientRecord) => !!p.token && ['waiting', 'called'].includes(p.status || 'waiting') && (p.timestamp || '').startsWith(today);
+  return [...rows].sort((a, b) => {
+    if (here(a) !== here(b)) return here(a) ? -1 : 1;
+    if (!here(a)) return (b.timestamp || '').localeCompare(a.timestamp || '');
+    return Number(b.status === 'called') - Number(a.status === 'called') || a.esi_level - b.esi_level || (b.priority_score || 0) - (a.priority_score || 0) || (a.token_seq || 0) - (b.token_seq || 0);
+  });
 }
 
 interface CameraDevice {
@@ -226,7 +243,7 @@ export default function Home() {
       const res = await fetch(`${BACKEND_URL}/api/triage_queue`);
       if (res.ok) {
         const data = await res.json();
-        setTriageQueue(data.queue || []);
+        setTriageQueue(boardOrder(data.queue || []));
       }
     } catch (e) {
       console.error("Error fetching triage queue:", e);
@@ -875,7 +892,7 @@ export default function Home() {
           const rrC = (metrics.rr_classification || '').toUpperCase();
           // The backend hides a heart rate its models do not agree on (bpm is 0 then); say why instead of "Searching".
           const hrHidden = metrics.status === 'CHECKING' ? 'Measuring'
-            : metrics.status === 'WEAK_PULSE' ? 'Measuring - sit still' : metrics.status === 'VIDEO_ENDED' && metrics.bpm_unsure != null ? 'Scan again, sitting still' : null;
+            : metrics.status === 'WEAK_PULSE' ? (metrics.bpm_unsure ? `About ${Math.round(metrics.bpm_unsure)}, still measuring` : 'Measuring - sit still') : metrics.bpm_unsure && !metrics.bpm ? `About ${Math.round(metrics.bpm_unsure)}, check by hand` : null;
           return (
           <div className="bm-root">
             <MonitorBar
@@ -1170,10 +1187,10 @@ export default function Home() {
                     <span className={`tq-orb esi-${p.esi_level}`}>{p.esi_level}</span>
                     <span className="tq-row-main">
                       <span className="tq-row-name">{p.name}{p.is_shock && <i className="tq-shock">Shock</i>}</span>
-                      <span className="tq-row-dx">{p.primary_diagnosis}</span>
+                      <span className="tq-row-dx">{p.token ? <b>{p.token} · </b> : null}{p.primary_diagnosis}</span>
                     </span>
                     <span className="tq-row-vitals">
-                      <span style={{ color: 'var(--sig-hr)' }}>{p.heart_rate != null ? Number(p.heart_rate).toFixed(0) : '–'}</span>
+                      <span style={{ color: 'var(--sig-hr)', opacity: p.heart_rate == null ? 0.55 : 1 }} title={p.heart_rate == null && p.heart_rate_unsure ? 'Not sure of this heart rate: check by hand' : undefined}>{p.heart_rate != null ? Number(p.heart_rate).toFixed(0) : p.heart_rate_unsure ? `~${Number(p.heart_rate_unsure).toFixed(0)}` : '–'}</span>
                       <span style={{ color: 'var(--sig-rr)' }}>{p.respiration != null ? Number(p.respiration).toFixed(0) : '–'}</span>
                     </span>
                     <span className="tq-row-time">{(p.timestamp || '').slice(11, 16)}</span>
@@ -1197,7 +1214,7 @@ export default function Home() {
                   <div className="tq-dx">{sel.primary_diagnosis}</div>
                   <div className="tq-vitals">
                     {[
-                      { k: 'HR', u: 'bpm', v: sel.heart_rate, d: 0, c: 'var(--sig-hr)' },
+                      { k: 'HR', u: sel.heart_rate == null && sel.heart_rate_unsure ? 'bpm, check by hand' : 'bpm', v: sel.heart_rate ?? sel.heart_rate_unsure, d: 0, c: 'var(--sig-hr)' },
                       { k: 'RR', u: 'br/min', v: sel.respiration, d: 1, c: 'var(--sig-rr)' },
                       { k: 'HRV', u: 'ms', v: Number(sel.hrv) >= 99 ? null : sel.hrv, d: 0, c: 'var(--sig-sqi)' },
                       { k: 'Stress', u: 'index', v: sel.stress_index, d: 0, c: 'var(--sig-stress)' },
@@ -1240,7 +1257,7 @@ export default function Home() {
             <div className={`cr-flow ${isTriageRunning ? 'live' : ''}`}>
               <div className="cr-node src">
                 <span className="cr-node-k">Camera vitals</span>
-                <span className="cr-node-v">{lastTriageResult?.heart_rate != null ? `${Number(lastTriageResult.heart_rate).toFixed(0)} bpm` : metrics.bpm > 0 ? `${metrics.bpm.toFixed(0)} bpm` : '—'}</span>
+                <span className="cr-node-v">{lastTriageResult?.heart_rate != null ? `${Number(lastTriageResult.heart_rate).toFixed(0)} bpm` : lastTriageResult?.heart_rate_unsure ? `~${Number(lastTriageResult.heart_rate_unsure).toFixed(0)} bpm` : metrics.bpm > 0 ? `${metrics.bpm.toFixed(0)} bpm` : '—'}</span>
                 <span className="cr-node-s">rPPG · HR, RR, HRV, stress</span>
               </div>
               <span className="cr-link" aria-hidden />
@@ -1426,7 +1443,7 @@ export default function Home() {
                       <div className="grid grid-cols-2 gap-2">
                         <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-2.5 text-center">
                           <div className="text-[8.5px] text-zinc-500 font-semibold uppercase tracking-wide">Heart Rate</div>
-                          <div className="text-sm font-semibold text-white font-mono mt-0.5">{selectedPatient.heart_rate != null ? Number(selectedPatient.heart_rate).toFixed(1) : '--'} <span className="text-[9px] text-zinc-500 font-medium">bpm</span></div>
+                          <div className="text-sm font-semibold text-white font-mono mt-0.5">{selectedPatient.heart_rate != null ? Number(selectedPatient.heart_rate).toFixed(1) : selectedPatient.heart_rate_unsure ? `~${Number(selectedPatient.heart_rate_unsure).toFixed(0)}` : '--'} <span className="text-[9px] text-zinc-500 font-medium">bpm</span></div>
                         </div>
                         <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-2.5 text-center">
                           <div className="text-[8.5px] text-zinc-500 font-semibold uppercase tracking-wide">Respiration</div>

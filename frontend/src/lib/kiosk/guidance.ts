@@ -21,10 +21,10 @@ export type Issue =
 //  - motion > 8 is stricter than the backend's 15: the rPPG signal degrades well before
 //    the backend's "excessive motion" warning, and speech/movement is this project's
 //    worst accuracy condition.
-//  - face width 17-52 % of the frame: a face narrower than that has too few pixels in the
+//  - face width 25-52 % of the frame: a face narrower than that has too few pixels in the
 //    forehead/cheek ROI boxes for a clean pulse signal; wider than that clips the edges.
 export const THRESH = {
-  minW: 0.17, maxW: 0.52,
+  minW: 0.25, maxW: 0.52,
   centerTol: 0.13,
   minCy: 0.28, maxCy: 0.68,
   luxLow: 50, luxHigh: 210,

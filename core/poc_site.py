@@ -149,7 +149,7 @@ def build_run_page(run: Path) -> None:
     when = run.name[:15]
     when = f"{when[:4]}-{when[4:6]}-{when[6:8]} {when[9:11]}:{when[11:13]}:{when[13:15]}" if len(when) == 15 else run.name
     ens = rs.get("ensemble")
-    cards = [("Ensemble (app's number)", ens, True), ("Classical CHROM", rs.get("classical_chrom"), False), ("Classical POS", rs.get("classical_pos"), False),
+    cards = [("Ensemble (low confidence, check by hand)" if rs.get("hr_sure") is False else "Ensemble (app's number)", ens, True), ("Classical CHROM", rs.get("classical_chrom"), False), ("Classical POS", rs.get("classical_pos"), False),
              ("Peak selector", rs.get("selector"), False), ("Spectro-temporal tracker", rs.get("tracker"), False)]
     if rs.get("reference_bpm"):
         cards.append(("Reference (oximeter)", rs["reference_bpm"], False))

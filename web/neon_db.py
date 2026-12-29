@@ -137,6 +137,7 @@ def init_db():
       ADD COLUMN IF NOT EXISTS sex VARCHAR(20),
       ADD COLUMN IF NOT EXISTS complaint TEXT,
       ADD COLUMN IF NOT EXISTS phone VARCHAR(32),
+      ADD COLUMN IF NOT EXISTS heart_rate_unsure DOUBLE PRECISION,
       ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'waiting';
     CREATE UNIQUE INDEX IF NOT EXISTS uq_token_per_day
       ON triage_records ((substr(timestamp, 1, 10)), token_seq) WHERE token_seq IS NOT NULL;
@@ -163,6 +164,7 @@ def init_db():
 _KIOSK_DEFAULTS = {
     'token': None, 'token_seq': None, 'age': None, 'sex': None,
     'complaint': None, 'phone': None, 'status': 'waiting',
+    'heart_rate_unsure': None,        # shown as 'not sure', never scored (heart_rate is NULL then)
 }
 
 _UPSERT_SQL = """
@@ -170,12 +172,12 @@ _UPSERT_SQL = """
       id, name, timestamp, video_path, esi_level, priority_score,
       primary_diagnosis, is_shock, triage_summary, agent_output,
       heart_rate, respiration, hrv, stress_index,
-      token, token_seq, age, sex, complaint, phone, status
+      token, token_seq, age, sex, complaint, phone, status, heart_rate_unsure
     ) VALUES (
       %(id)s, %(name)s, %(timestamp)s, %(video_path)s, %(esi_level)s, %(priority_score)s,
       %(primary_diagnosis)s, %(is_shock)s, %(triage_summary)s, %(agent_output)s,
       %(heart_rate)s, %(respiration)s, %(hrv)s, %(stress_index)s,
-      %(token)s, %(token_seq)s, %(age)s, %(sex)s, %(complaint)s, %(phone)s, %(status)s
+      %(token)s, %(token_seq)s, %(age)s, %(sex)s, %(complaint)s, %(phone)s, %(status)s, %(heart_rate_unsure)s
     ) ON CONFLICT (id) DO UPDATE SET
       token = EXCLUDED.token,
       token_seq = EXCLUDED.token_seq,
@@ -184,6 +186,7 @@ _UPSERT_SQL = """
       complaint = EXCLUDED.complaint,
       phone = EXCLUDED.phone,
       status = EXCLUDED.status,
+      heart_rate_unsure = EXCLUDED.heart_rate_unsure,
       name = EXCLUDED.name,
       timestamp = EXCLUDED.timestamp,
       video_path = EXCLUDED.video_path,

@@ -329,11 +329,15 @@ def stages234(tr, U, dirs, notes: dict, truth) -> dict:
         e.capture_spectra = True
     models = E.load_models()
     ses = E.HREnsembleSession(models, int(round(fps)), win, threaded=False) if models else None
+    if ses is not None:                              # it would run the same POS engine a second time: hand it the result just computed
+        class _Pos:
+            add_frame, process_ppg_signal = staticmethod(lambda *a, **k: None), staticmethod(lambda: res["POS"])
+        ses.pos = _Pos()
+    res = {}
     snaps_k = sorted({int(0.55 * n_valid), int(0.78 * n_valid), n_valid - 1})
     snap = {c: {} for c in eng}
     cyc_time = []
     for k in range(n_valid):
-        res = {}
         for c, e in eng.items():
             e.add_frame(tuple(rgb[k]), motion_delta=float(motion[k]))
             res[c] = e.process_ppg_signal()
@@ -908,7 +912,26 @@ def build(out: Path, name: str, source: str, video: str | None, trace: str | Non
     return result
 
 
+def _full_speed():
+    """Windows runs hidden background programs in its slow 'efficiency' mode, which made a report take 5 minutes. Opt THIS process out
+    (no system setting is changed); the below-normal priority stays, so a live scan still comes first."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        class S(ctypes.Structure):
+            _fields_ = [("version", ctypes.c_ulong), ("control", ctypes.c_ulong), ("state", ctypes.c_ulong)]
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+        v = S(1, 1, 0)
+        k.SetProcessInformation(k.GetCurrentProcess(), 4, ctypes.byref(v), ctypes.sizeof(v))
+    except Exception:                                                  # noqa: BLE001  (only speed, never the report)
+        pass
+
+
 def main():
+    _full_speed()
     ap = argparse.ArgumentParser()
     ap.add_argument("--video"); ap.add_argument("--trace"); ap.add_argument("--out", required=True)
     ap.add_argument("--name", default="Unnamed"); ap.add_argument("--source", default="upload")

@@ -526,6 +526,7 @@ export class KioskFlow {
       success: true, token: "A-017", db_saved: true,
       queue: { token: "A-017", position: 4, ahead: 3, est_wait_min: 40, status: "waiting", esi_level: 3 },
       clinical_assessment: { esi_level: 3, is_shock: false },
+      patient_record: { heart_rate: 78, respiration: 15 },
     };
   }
 

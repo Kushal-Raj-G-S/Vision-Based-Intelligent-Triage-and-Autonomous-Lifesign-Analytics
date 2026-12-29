@@ -43,8 +43,9 @@ PROMPTS = {
     # "K-A-R-T-H-I-K" as an example a patient spelling K-U-S-H-A-L was heard as K-U-S-H-A-R-T-H-I-K.
     "confirm": "Patient registration at a hospital in India. Is the name right? The patient answers yes, or no, or says the name again, or "
                "spells it letter by letter.",
-    "complaint": "The patient describes in their own words what is wrong, for example chest pain, fever, headache, "
-                 "stomach ache, breathing difficulty, an injury or dizziness.",
+    # No example symptoms here, on purpose: on noise the model read them back as the answer ("Chest pain, fever, headache."), and chest pain
+    # makes a patient urgent.
+    "complaint": "The patient says in their own words what is wrong.",
 }
 
 print(f"[STT] loading Whisper '{MODEL_NAME}' on {DEVICE} (first run downloads the model)...", flush=True)

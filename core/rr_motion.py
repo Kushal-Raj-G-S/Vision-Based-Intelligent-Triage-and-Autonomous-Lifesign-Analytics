@@ -231,6 +231,7 @@ class LiveMotionRR:
             emph = 2.0 if (age_years is not None and age_years < 5) else 1.0
         self.emph, self.grid_hz = emph, grid_hz
         self.tr = None
+        self.longest = None    # (tracker, t_anchor, scale) of the longest stretch before the current one
         self.anchor = None
         self.recent_boxes = []
         self.last_update = -1e9
@@ -264,6 +265,8 @@ class LiveMotionRR:
                     self.anchor = med
                     W, H = int(round(Wf * s)), int(round(Hf * s))
                     bx = (med[0], med[1], med[0] + med[2], med[1] + med[3])
+                    if self.tr is not None and (self.longest is None or len(self.tr.t) > len(self.longest[0].t)):
+                        self.longest = (self.tr, self.t_anchor, self.scale)      # for the report only: standing up at the end restarts tracking
                     self.tr = MotionTracker(bx, W, H)
                     self.t_anchor = t
                     self.scale = s
@@ -319,16 +322,19 @@ class LiveMotionRR:
         """Everything the proof-of-concept report needs, as plain numpy arrays (np.savez-able). {} if never anchored."""
         if self.tr is None or not self.tr.t:
             return {}
-        names = sorted(self.tr.reg)
-        sy = self.tr.series("y")
+        tr, t_anchor, scale = self.tr, self.t_anchor, self.scale
+        if self.longest is not None and len(self.longest[0].t) > len(tr.t):
+            tr, t_anchor, scale = self.longest
+        names = sorted(tr.reg)
+        sy = tr.series("y")
         lg = np.array(self.log, float).reshape(-1, 5)
         Y = [np.asarray(sy[k][1], float) for k in names]
-        t = np.asarray(self.tr.t, float)
+        t = np.asarray(tr.t, float)
         n = min([len(t)] + [len(y) for y in Y])      # the live thread may append a frame mid-export: trim to a common length
         return dict(t=t[:n], names=np.array(names), Y=np.stack([y[:n] for y in Y]),
-                    rects=np.array([self.tr.reg[k].rect for k in names], float), scale=float(self.scale),
-                    face_h=float(self.tr.face_h),
-                    t_anchor=float(self.t_anchor), band=np.array(self.band, float), emph=float(self.emph),
+                    rects=np.array([tr.reg[k].rect for k in names], float), scale=float(scale),
+                    face_h=float(tr.face_h),
+                    t_anchor=float(t_anchor), band=np.array(self.band, float), emph=float(self.emph),
                     log=lg, history=np.asarray(self.history, float),
                     anchors=np.asarray(self.anchors, float).reshape(-1, 5),
                     session=float("nan") if self.summary() is None else self.summary(),

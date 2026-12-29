@@ -5,9 +5,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), good = { face_detec
 const T = (o = {}) => ({ success: true, token: "A-017", db_saved: true, queue: { token: "A-017", position: 4, ahead: 3, est_wait_min: 40, status: "waiting", esi_level: 3 }, clinical_assessment: { esi_level: 3, is_shock: false }, ...o });
 // status(t, scans) = what the camera reports t (page) seconds after positioning began; triage = the saved result; want = texts that must / must not appear
 const CASES = {
-  normal: { status: () => good, triage: T(), want: ["A-017", "3 ahead"], scans: 1, saves: 1 },
+  normal: { status: () => good, triage: T({ patient_record: { heart_rate: 78.4, respiration: 15.2 } }), want: ["A-017", "3 ahead", "78 beats per minute", "15 breaths per minute"], not: ["our staff will check"], scans: 1, saves: 1 },
   moves_into_place: { status: (t) => t < 6 ? { ...good, face_detected: false } : t < 14 ? { ...good, face_box: { x: .42, y: .4, w: .1, h: .14 } } : t < 22 ? { ...good, face_box: { x: .02, y: .25, w: .3, h: .4 } } : good, triage: T(), want: ["I can't see you yet", "A little closer", "Move a little to your left", "A-017"], scans: 1, saves: 1 },
-  pulse_unsure_breathing_ok: { status: () => ({ ...good, bpm: 0, status: "WEAK_PULSE" }), triage: T(), want: ["A-017"], not: ["clear reading"], scans: 1, saves: 1 },
+  pulse_unsure_breathing_ok: { status: () => ({ ...good, bpm: 0, status: "WEAK_PULSE" }), triage: T({ patient_record: { heart_rate: null, heart_rate_unsure: 91.8, respiration: 16.3 } }), want: ["A-017", "about 92 beats per minute", "16 breaths per minute"], not: ["clear reading"], scans: 1, saves: 1 },
   nothing_measured_then_ok: { status: (t, n) => n < 2 ? { ...good, bpm: 0, rr: 0 } : good, triage: T(), want: ["couldn't get a clear reading", "A-017"], scans: 2, saves: 1 },
   nothing_measured_twice: { status: () => ({ ...good, bpm: 0, rr: 0 }), triage: T(), want: ["couldn't get a clear reading", "A-017"], scans: 2, saves: 1 },
   urgent: { status: () => good, triage: T({ queue: { ...T().queue, esi_level: 2, ahead: 0 }, clinical_assessment: { esi_level: 2, is_shock: true } }), want: ["Please stay where you are"], not: ["ahead of you", "Please take a seat"], scans: 1, saves: 1 },

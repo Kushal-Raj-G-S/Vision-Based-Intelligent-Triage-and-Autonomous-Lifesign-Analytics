@@ -418,7 +418,7 @@ export default function KioskPage() {
             <div className="kiosk-eyebrow">Step 1 of 4 · Your details</div>
             <h2 className="kiosk-title text-5xl">What brings you in today?</h2>
             <p className="kiosk-dim text-xl">Tell me in your own words, or type it. You can skip this.</p>
-            <TypedField placeholder="For example: chest pain, fever, headache…" multiline onSubmit={submit} onTyping={typing} />
+            <TypedField placeholder="Type here what is wrong…" multiline onSubmit={submit} onTyping={typing} />
             <button className="kiosk-btn" onClick={() => submit("__skip__")}>Skip</button>
           </>)}
 
@@ -502,6 +502,13 @@ export default function KioskPage() {
               </div>
               <p className="kiosk-dim text-2xl">Please take a seat. Watch the waiting-room screen — it will show when it&apos;s your number.</p>
             </>)}
+            {result.patient_record && (
+              <div className="flex flex-wrap justify-center gap-3" aria-label="Your readings">
+                {([["Heart rate", result.patient_record.heart_rate, "beats per minute", result.patient_record.heart_rate_unsure], ["Breathing", result.patient_record.respiration, "breaths per minute", null]] as const).map(([label, value, unit, unsure]) => (
+                  <span key={label} className="kiosk-chip text-xl">{label}: <b>{value ? `${Math.round(value)} ${unit}` : unsure ? `about ${Math.round(unsure)} beats per minute` : "our staff will check it"}</b></span>
+                ))}
+              </div>
+            )}
             <p className="kiosk-dim text-base">Wait times are estimates and change when more urgent cases arrive.</p>
             <p className="text-xl min-h-[2rem]" aria-live="polite">{caption}</p>
             <div className="flex items-center gap-4">

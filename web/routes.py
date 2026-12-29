@@ -1560,6 +1560,8 @@ def triage_run_api():
         'triage_summary': triage_summary,
         'agent_output': result_text,
         'heart_rate': None if hr_unsure else float(vitals.get('bpm', 0) or 0),
+        # shown next to 'not sure' so that it can be compared with a real pulse; it never reaches the rules or the AI
+        'heart_rate_unsure': (float(vitals.get('bpm', 0) or 0) or None) if hr_unsure else None,
         'respiration': float(vitals.get('rr', 0) or 0),
         'hrv': float(vitals.get('hrv', 0) or 0),
         'stress_index': float(vitals.get('stress_index', 0) or 0),

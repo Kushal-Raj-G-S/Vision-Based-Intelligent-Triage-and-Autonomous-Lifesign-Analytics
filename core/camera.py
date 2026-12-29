@@ -89,6 +89,20 @@ def _capture_backend() -> int:
     return cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
 
 
+def _stronger_colour(cap) -> None:
+    """Live webcam only: ask the camera for more colour. In a dim room this laptop's webcam delivers an almost grey face (red/green 1.02; the 125
+    videos the models learned from: 1.29, lowest 1.09), and the pulse IS a colour change. Of 10 live runs the 8 grey ones all came out 'not sure', the
+    2 with skin colour were sure. OFF by default: 100 instead of 64 gave a natural colour in one test and far too much (red/green 1.67) in the next full
+    kiosk scan, where agreement stayed at 24%, so it did not solve the problem. VITAL_CAM_SATURATION=100 switches it on."""
+    try:
+        want = float(os.getenv("VITAL_CAM_SATURATION", "0"))
+        now = float(cap.get(cv2.CAP_PROP_SATURATION))
+        if 0 < now < want and cap.set(cv2.CAP_PROP_SATURATION, want):
+            log.info("Webcam colour setting raised from %.0f to %.0f", now, want)
+    except Exception as exc:                                                      # a camera without the setting works as before
+        log.debug("Webcam colour setting not changed: %s", exc)
+
+
 def _enumerate_windows_cameras() -> list[str]:
     """
     Use PowerShell to enumerate camera devices with friendly names.
@@ -177,7 +191,7 @@ def find_available_cameras(max_index: int = 5) -> list[dict]:
         log.warning("No cameras found during probe.")
 
     _cam_cache = cam_list
-    _cam_cache_populated = True
+    _cam_cache_populated = bool(cam_list)      # never remember 'no camera': it may only have been busy for a moment
     return cam_list
 
 
@@ -409,6 +423,7 @@ class Camera:
                     # Live camera: keep the driver queue at one frame so a slow processing loop reads the NEWEST frame,
                     # not a backlog (a backlog makes read-time timestamps lag capture time; see core/live_resampler.py).
                     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    _stronger_colour(cap)
                 ret, frame = cap.read()
                 if ret and frame is not None:
                     log.info("Successfully opened source: %s", source)
