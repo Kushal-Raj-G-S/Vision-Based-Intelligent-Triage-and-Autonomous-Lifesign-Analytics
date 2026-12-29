@@ -92,10 +92,11 @@ def _capture_backend() -> int:
 def _stronger_colour(cap) -> None:
     """Live webcam only: ask the camera for more colour. In a dim room this laptop's webcam delivers an almost grey face (red/green 1.02; the 125
     videos the models learned from: 1.29, lowest 1.09), and the pulse IS a colour change. Of 10 live runs the 8 grey ones all came out 'not sure', the
-    2 with skin colour were sure. OFF by default: 100 instead of 64 gave a natural colour in one test and far too much (red/green 1.67) in the next full
-    kiosk scan, where agreement stayed at 24%, so it did not solve the problem. VITAL_CAM_SATURATION=100 switches it on."""
+    2 with skin colour were sure. With 100 instead of 64 one of two full kiosk scans was sure (agreement 49%, the other 24%), so it helps at best and is
+    no guarantee. The camera KEEPS the value until it is restarted, so it is set on every opening: the same picture every time.
+    Only raises a lower setting. VITAL_CAM_SATURATION=0 switches it off."""
     try:
-        want = float(os.getenv("VITAL_CAM_SATURATION", "0"))
+        want = float(os.getenv("VITAL_CAM_SATURATION", "100"))
         now = float(cap.get(cv2.CAP_PROP_SATURATION))
         if 0 < now < want and cap.set(cv2.CAP_PROP_SATURATION, want):
             log.info("Webcam colour setting raised from %.0f to %.0f", now, want)
